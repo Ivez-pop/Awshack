@@ -64,7 +64,13 @@ export function ChatSidebar({ activeTab, onTabChange, onBack }: ChatSidebarProps
       <aside className={`sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-top">
           <div className="sidebar-brand">
-            <span className="sidebar-brand-icon">⚡</span>
+            <span className="sidebar-brand-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <rect width="24" height="24" rx="7" fill="#6c3cff" />
+                <circle cx="12" cy="12" r="5" stroke="#ffffff" strokeWidth="2" />
+                <circle cx="17" cy="7" r="2" fill="#ffffff" />
+              </svg>
+            </span>
             <h1>Eventra AI</h1>
           </div>
           <button className="sidebar-new-btn" onClick={handleNew}>

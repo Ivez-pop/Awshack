@@ -1585,5 +1585,28 @@ html, body, #root {
 
 }
 
-}
 
+  --bg-primary: #0d0c11;
+  --bg-secondary: #15141b;
+  --bg-tertiary: #1f1d26;
+  --text-primary: #ffffff;
+  --text-secondary: #aaa7b4;
+  --accent: #6c3cff;
+  --accent-hover: #7d52ff;
+  --border-color: rgba(255, 255, 255, 0.12);
+  font-family: "Onest", "Onest Fallback", Arial, sans-serif;
+  h1, h2, h3 { font-family: "Gabarito", "Gabarito Fallback", "Arial Black", Arial, sans-serif; letter-spacing: -0.025em; }
+  .sidebar-new-btn, .send-btn, .suggestion-chip { border-radius: 999px; }
+
+  --bg-primary: #09080c;
+  --bg-secondary: #0d0c11;
+  --bg-tertiary: #16141d;
+  --border-color: rgba(255, 255, 255, 0.1);
+  .sidebar { background: #0d0c11; border-right: 1px solid rgba(255, 255, 255, 0.08); }
+  .chat-container { background: #09080c; }
+  .sidebar-new-btn { background: #6c3cff; color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; font-weight: 600; transition: transform 0.2s ease, background 0.2s ease; }
+  .sidebar-new-btn:hover { background: #7d52ff; transform: translateY(-1px); }
+  .suggestion-chip { background: #16141d; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; padding: 10px 18px; font-weight: 500; transition: border-color 0.2s ease, background 0.2s ease; }
+  .suggestion-chip:hover { border-color: #6c3cff; background: rgba(108, 60, 255, 0.14); }
+  .send-btn { background: #6c3cff; color: #ffffff; border-radius: 999px; }
+}

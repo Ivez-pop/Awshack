@@ -181,7 +181,13 @@ export function ChatInterface() {
       <div className="chat-messages">
         {messages.length === 0 && (
           <div className="welcome-message">
-            <div className="welcome-icon">⚡</div>
+            <div className="welcome-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none">
+                <rect width="24" height="24" rx="7" fill="#6c3cff" />
+                <circle cx="12" cy="12" r="5" stroke="#ffffff" strokeWidth="1.8" />
+                <circle cx="17" cy="7" r="2" fill="#ffffff" />
+              </svg>
+            </div>
             <h2>Welcome! How can I help with your event?</h2>
             <p>I am your assistant for campus event publishing, AI poster scanning, KMS-signed QR ticketing, and smart gate check-in.</p>
             <div className="suggestions">
