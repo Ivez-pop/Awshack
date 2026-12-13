@@ -25,6 +25,7 @@
 | `backend/src/modules/*` | Module logic behind interfaces: `routes.ts` (route specs), `schemas.ts` (zod contracts, source of OpenAPI), service, repository, ports | Import another module's repository or tables |
 | `backend/src/shared` | `AppError`, route spec types, shared types and zod primitives, QR token codec, AWS adapters | Import module code |
 | `backend/src/database` | `Db` port and the `pg` implementation | Hold SQL for a specific module |
+| `gatepass/` | npm workspace: `web`, `scanner`, `ui`, `integration`; consumes the HTTP API only | Import backend server code (only shared schemas) |
 | `frontend/` | Reserved for the future UI (currently empty) | — |
 | `backend/src/config` | Environment schema; fail-fast | Hold secrets |
 

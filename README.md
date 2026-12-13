@@ -30,6 +30,7 @@ All eleven modules are part of the product architecture and are documented equal
 
 ```
 backend/         Fastify modular monolith (TypeScript): src/, tests/, scripts/. See backend/README.md
+gatepass/        npm workspace: web (organizer/attendee app), scanner (gate PWA), ui, integration
 frontend/        reserved for the future UI; intentionally empty
 docs/            architecture, modules, api (OpenAPI), database, security, development
 infrastructure/  database (SQL migrations), aws (policy templates), sam (Lambda), deployment, docker-compose.yml (local PostgreSQL)
