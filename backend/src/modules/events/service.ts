@@ -23,5 +23,6 @@ export interface EventService {
 /** Emitted via the outbox; notifications (07) and event-assistant (08) subscribe. */
 export type EventDomainEvent =
   | { type: 'event.published'; eventId: string; version: number }
-  | { type: 'event.updated'; eventId: string; version: number; changedFields: string[] }
+  /** postponed: set when the new start is later than the old one (notifications word it as a postponement). */
+  | { type: 'event.updated'; eventId: string; version: number; changedFields: string[]; postponed?: boolean }
   | { type: 'event.cancelled'; eventId: string; reason: string };

@@ -22,7 +22,16 @@ async function main() {
   const app = await buildApp({ config, readiness, ...composed });
   if (!composed.auth) app.log.warn('AWS settings incomplete: no AuthProvider configured, protected routes will reject all requests.');
 
-  const stop = async () => { await app.close(); await closeDb?.(); process.exit(0); };
+  // Module 7 background work: outbox events -> notifications, then due emails. SKIP LOCKED makes several instances safe.
+  const worker = composed.notificationWorker;
+  let busy = false;
+  const timer = worker && setInterval(() => {
+    if (busy) return;
+    busy = true;
+    worker.runOnce().catch((err: unknown) => app.log.error({ err }, 'notification worker run failed')).finally(() => { busy = false; });
+  }, config.NOTIFICATION_WORKER_INTERVAL_SECONDS * 1000);
+
+  const stop = async () => { if (timer) clearInterval(timer); await app.close(); await closeDb?.(); process.exit(0); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 

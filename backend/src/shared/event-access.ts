@@ -1,17 +1,17 @@
-import type { Db } from '../../database/types';
-import { AppError } from '../../shared';
-import type { Principal, Role } from '../../shared/types';
+import type { Db } from '../database/types';
+import { AppError } from './errors';
+import type { Principal, Role } from './types';
 
 /** The caller as the database knows them. `userId` is users.id, not the identity provider's subject. */
 export interface Actor { userId: string; roles: readonly Role[]; isAdmin: boolean }
 export type EventAudience = 'organizer' | 'faculty' | 'admin';
 
 /**
- * Resource-level authorization for analytics. Roles come from the verified token; what an actor may see is decided here
+ * Resource-level authorization for event data (analytics, communication). Roles come from the verified token; what an actor may see is decided here
  * from the database (organizer membership, faculty assignment), never from the request.
  * Anything the caller may not see answers NOT_FOUND, so the API does not reveal which event ids exist.
  */
-export class AnalyticsAccess {
+export class EventAccess {
   constructor(private readonly db: Db) {}
 
   async actor(principal: Principal | null): Promise<Actor> {

@@ -36,12 +36,12 @@ export const NOTIFICATION_CATEGORIES = [
   'registration', 'event_update', 'announcement', 'organizer_followed', 'chat_mention', 'moderation',
 ] as const;
 export const CHAT_MESSAGE_STATUSES = ['visible', 'hidden', 'deleted'] as const;
-export const POLL_STATUSES = ['open', 'closed'] as const;
+export const POLL_STATUSES = ['draft', 'open', 'closed'] as const;
 export const FAQ_STATUSES = ['draft', 'approved', 'archived'] as const;
 export const KNOWLEDGE_SOURCE_KINDS = ['event_details', 'announcement', 'faq'] as const;
 export const KNOWLEDGE_VERSION_STATUSES = ['building', 'active', 'superseded'] as const;
 export const UNANSWERED_STATUSES = ['open', 'answered', 'dismissed'] as const;
-export const REPORT_TARGET_TYPES = ['chat_message', 'event', 'organizer', 'user'] as const;
+export const REPORT_TARGET_TYPES = ['chat_message', 'event', 'organizer', 'user', 'event_question'] as const;
 export const REPORT_STATUSES = ['open', 'resolved', 'dismissed'] as const;
 export const AUDIT_CATEGORIES = ['auth', 'admin', 'scan', 'system'] as const;
 export const EXPORT_TYPES = ['attendance', 'registrations', 'scan_conflicts', 'engagement', 'assistant'] as const;

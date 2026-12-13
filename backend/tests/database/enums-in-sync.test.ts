@@ -1,13 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as t from '../../src/shared/types';
 
 // Every value set in packages/types must appear in the SQL CHECK constraint that stores it (and vice versa).
-const sql = readFileSync(join(import.meta.dirname, '../../../infrastructure/database/migrations/0001_init.sql'), 'utf8');
+// Later migrations may replace a CHECK (ALTER TABLE ... ADD CONSTRAINT), so all migration files are searched.
+const dir = join(import.meta.dirname, '../../../infrastructure/database/migrations');
+const sql = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
 
 const checkSets = (column: string): string[][] =>
-  [...sql.matchAll(new RegExp(`${column}\\s+(?:text|citext)[^,]*?CHECK \\(${column} IN \\(([^)]*)\\)\\)`, 'g'))]
+  [...sql.matchAll(new RegExp(`(?:${column}\\s+(?:text|citext)[^,]*?|CONSTRAINT \\w+ )CHECK \\(${column} IN \\(([^)]*)\\)\\)`, 'g'))]
     .map((m) => [...m[1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!));
 
 const cases: [string, string, readonly string[]][] = [

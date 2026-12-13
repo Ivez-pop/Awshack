@@ -8,12 +8,14 @@ Announcements, email and in-app notifications, preferences, live chat, Q&A, poll
 
 | File | Role |
 | --- | --- |
-| `routes.ts` | Route specifications (controller contract): path, auth, ownership, request/response schemas. Source for OpenAPI. |
-| `repository.ts` | Persistence interfaces (no implementation yet). |
-| `service.ts` / `ports.ts` | Service and external-adapter interfaces. |
-| `test/` | Tests for behaviour that already exists (contracts and pure logic). |
-
-Request/response schemas live in `schemas.ts`.
+| `routes.ts` / `schemas.ts` | Route specifications and request/response schemas. Source for OpenAPI. |
+| `access.ts` | Event-level permissions (manager, registrant, assigned faculty) from the database. |
+| `rooms-service.ts` | Announcements, chat, Q&A, polls (PostgreSQL). |
+| `inbox-service.ts` | In-app inbox, notification preferences, per-organizer follow switches. |
+| `worker.ts` | Outbox events → notifications; email sending with retries. |
+| `ses-email-sender.ts` | `EmailSender` on Amazon SES (`SES_FROM_ADDRESS`). |
+| `handlers.ts` | Operation id → service call. |
+| `repository.ts`, `ports.ts` | Original port definitions (`EmailSender` is implemented; `RealtimeHub` awaits the WebSocket adapter). |
 
 ## Boundaries
 
@@ -27,5 +29,4 @@ Owns tables: notifications, notification_deliveries, notification_preferences, e
 
 ## Status
 
-Specified: all routes in `routes.ts` (HTTP 501 until a handler is registered in `backend/src/modules/handlers.ts`).
-Implemented: only what has tests in `test/`. Everything else is not implemented.
+Implemented: every route except `chatConnect` (WebSocket, 501). See docs/modules/MODULES.md, Module 07, for permissions, the notification policy and the planned WebSocket contract. Tests: `backend/tests/modules/notifications`.

@@ -968,7 +968,8 @@
                       "chat_message",
                       "event",
                       "organizer",
-                      "user"
+                      "user",
+                      "event_question"
                     ]
                   },
                   "targetId": {
@@ -1011,7 +1012,8 @@
                             "chat_message",
                             "event",
                             "organizer",
-                            "user"
+                            "user",
+                            "event_question"
                           ]
                         },
                         "targetId": {
@@ -1189,7 +1191,8 @@
                               "chat_message",
                               "event",
                               "organizer",
-                              "user"
+                              "user",
+                              "event_question"
                             ]
                           },
                           "targetId": {
@@ -1381,7 +1384,8 @@
                             "chat_message",
                             "event",
                             "organizer",
-                            "user"
+                            "user",
+                            "event_question"
                           ]
                         },
                         "targetId": {

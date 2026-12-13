@@ -14,6 +14,11 @@ export interface TicketMailer {
   sendTicket(input: { to: string; ticketId: string; eventTitle: string; qrToken: string; recipientName?: string }): Promise<void>;
 }
 
+/** Emitted via the outbox (shared/outbox.ts) in the registration transaction; notifications (07) subscribe. */
+export type RegistrationDomainEvent =
+  | { type: 'registration.confirmed'; registrationId: string; eventId: string }
+  | { type: 'registration.cancelled'; registrationId: string; eventId: string };
+
 export interface TicketingService {
   register(userId: string, eventId: string, ticketTypeId: string): Promise<{ status: 'confirmed' | 'waitlisted' }>;
   cancel(userId: string, registrationId: string): Promise<void>;

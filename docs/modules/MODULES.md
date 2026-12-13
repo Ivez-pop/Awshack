@@ -44,9 +44,38 @@ All eleven modules are equal parts of the product. For each: scope (from the pro
 
 ## Module 07 — Event Communication & Notifications
 - **Scope:** announcements (pinning), email and in-app notifications, registration/modification/follower notifications, preferences, per-event live chat, real-time messaging, Q&A, reporting and moderation, polls.
-- **Code:** `backend/src/modules/notifications`; ports `EmailSender` (SES planned), `RealtimeHub`.
-- **WebSocket frames** (`GET /v1/events/{eventId}/chat/ws`): `{type:"message"|"question"|"poll"|"moderation"|"pin", payload}` server→client; client→server `{type:"message", body}`. Only registered users of the event may join; muted users are rejected server-side.
-- **Data:** `notifications`, `notification_deliveries`, `notification_preferences`, `event_announcements`, `chat_rooms`, `chat_messages`, `chat_mutes`, `event_questions`, `event_question_upvotes`, `polls`, `poll_options`, `poll_votes`. **Specified:** 23 routes.
+- **Code:** `backend/src/modules/notifications`: `access.ts` (who may do what), `rooms-service.ts` (announcements, chat, Q&A, polls), `inbox-service.ts` (inbox, preferences), `worker.ts` (outbox fan-out, email retries), `ses-email-sender.ts` (`EmailSender` on SES). Shared: `shared/event-access.ts` (also used by Module 09), `shared/outbox.ts`, `shared/cursor.ts`.
+- **Data:** `notifications`, `notification_deliveries`, `notification_preferences`, `event_announcements`, `chat_rooms`, `chat_messages`, `chat_mutes`, `event_questions`, `event_question_upvotes`, `polls`, `poll_options`, `poll_votes`; reads `organizer_followers` (per-organizer switches), writes `reports` (Module 10 queue) and consumes `outbox_events`. Migration `0004_communication.sql`.
+- **Implemented (PostgreSQL, wired by `compose.ts` when `DATABASE_URL` and the AWS settings are set):** 33 operations (including unpublish), plus Module 02's `PATCH /v1/organizers/{organizerId}/follow`. Tested in `backend/tests/modules/notifications`.
+- **Not implemented:** `GET /v1/events/{eventId}/chat/ws` (WebSocket, 501). Clients poll `GET …/chat/messages?after=<createdAt>`. No producer emits `registration.*` or `event.*` events yet (Modules 03 and 05 do not write PostgreSQL); the worker consumes them as soon as one does.
+
+**Permissions** (decided from the database on each call; outside the event ⇒ 404, inside without the right ⇒ 403):
+
+| | Read rooms | Post chat, ask, upvote | Vote | Manage (announce, answer, pin, hide, mute, polls) |
+|---|---|---|---|---|
+| Confirmed registrant | ✓ | ✓ | ✓ | |
+| Organizer member (organizer role) | ✓ | ✓ | | ✓ |
+| Faculty assigned to the event | ✓ | | | |
+| Admin | ✓ | ✓ | | ✓ |
+| Volunteer, waitlisted, cancelled, others | only as a confirmed registrant | | | |
+
+Published announcements of published, completed or cancelled events are public. Abuse limits: per-IP route limits (posting 30/min, reports 10/min, voting 30/min), plus per-participant flood control in each event (10 chat messages per 30 s, 5 questions per 10 min; organizers and admins exempt). Chat posting and new questions are allowed only while the event is `published`; afterwards rooms are read-only and are kept with the event (deleted with it).
+
+**Notifications.** Producers write a domain event to `outbox_events` in their own transaction (`emitDomainEvent`). The worker (in the API process, every `NOTIFICATION_WORKER_INTERVAL_SECONDS`, and immediately after an announcement is published) turns each event into one notification per recipient, unique on `(user_id, dedupe_key)`, plus a delivery per allowed channel: `in_app` is `sent` on creation, `email` is `queued`.
+
+| Domain event | Recipients | Category | Mandatory |
+|---|---|---|---|
+| `registration.confirmed` / `registration.cancelled` | the registrant | registration | yes |
+| `event.updated` with `starts_at`/`ends_at` (rescheduled, or `postponed`) or `venue_*` changed | confirmed and waitlisted registrants | event_update | yes |
+| `event.cancelled` | confirmed and waitlisted registrants | event_update | yes |
+| `event.published` | followers of the organizer | organizer_followed | no |
+| `announcement.published` (with `notifyRegistrants`) | confirmed registrants | announcement | no |
+
+Optional notifications need the channel enabled in the user's preferences (default: enabled) and, for followers, the follow's `notify_email`/`notify_in_app`. Mandatory ones ignore both, and the preference API refuses to disable them (422). Email: claimed with a 15-minute lease (`FOR UPDATE SKIP LOCKED`), retried after 1 min, 5 min, 30 min and 2 h, then `failed`; provider 4xx (except 429) fail at once; `last_error` keeps the provider's message. Malformed outbox events are marked consumed with `notify_error`. A database failure rolls back that event's notifications, records `Retrying: …` in `notify_error` and moves the event behind the others, so it cannot block the queue; it is retried every run. Only a provider error counts as a failed send: if recording a successful send fails, the delivery keeps its claim and is retried when the lease expires (at-least-once; a duplicate email is possible in that case, a lost one is not).
+
+**Polls.** Single choice; one `poll_votes` row per voter (primary key), a second vote replaces the first; counts are computed from the rows. `resultsVisibility`: `live` (while open), `after_close`, `manual` (after `results/publish`); organizers always see counts. Draft → open → closed; closed polls are not reopened.
+
+**WebSocket contract (planned, not implemented).** API Gateway WebSocket API (the API runs on Lambda/HTTP API, where an in-process hub is impossible). Connect with the Cognito access token in `Sec-WebSocket-Protocol`; client sends `{"type":"subscribe","eventId"}`, answered `subscribed` or `error` after the same read check as REST. Server frames carry the REST response object: `message.created`, `message.hidden`, `question.created`, `question.answered`, `question.pinned`, `poll.opened`, `poll.updated` (counts only when visible to that connection), `poll.closed`, `announcement.published`, `announcement.pinned`. REST remains the only write path.
 
 ## Module 08 — Event-Specific AI Assistant & Knowledge Base
 - **Scope:** per-event knowledge from verified info, approved announcements and FAQs, conversational assistant with follow-ups, RAG, grounded answers, unknown-answer detection and forwarding, FAQ management, versioning, refresh after confirmed updates, event-level isolation.

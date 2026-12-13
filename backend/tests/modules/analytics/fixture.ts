@@ -5,19 +5,20 @@ import { citext } from '@electric-sql/pglite/contrib/citext';
 import type { Db } from '../../../src/database/types';
 
 const dir = join(import.meta.dirname, '../../../../infrastructure/database/migrations');
-// 0002 needs pgvector, which the embedded database does not ship; analytics does not touch it.
-const migrations = ['0001_init.sql', '0003_analytics.sql'].map((f) => readFileSync(join(dir, f), 'utf8'));
+// 0002 needs pgvector, which the embedded database does not ship; analytics and communication do not touch it.
+const migrations = ['0001_init.sql', '0003_analytics.sql', '0004_communication.sql'].map((f) => readFileSync(join(dir, f), 'utf8'));
 
 export const NOW = new Date('2026-06-15T12:00:00Z');
 const at = (iso: string) => new Date(iso);
 
-const port = (pg: { query: PGlite['query'] }): Db => {
+// Real transactions (BEGIN/COMMIT, rollback on throw); a nested call joins the open transaction, as database/pg.ts does.
+const port = (pg: { query: PGlite['query'] } & Partial<Pick<PGlite, 'transaction'>>): Db => {
   const db: Db = {
     query: async <T>(sql: string, params: readonly unknown[] = []) => {
       const r = await pg.query<T>(sql, params as unknown[]);
       return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length };
     },
-    transaction: (fn) => fn(db),
+    transaction: (fn) => (pg.transaction ? pg.transaction((tx) => fn(port(tx))) : fn(db)),
   };
   return db;
 };

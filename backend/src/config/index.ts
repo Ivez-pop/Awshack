@@ -28,6 +28,8 @@ export const ConfigSchema = z.object({
   POSTER_BUCKET: optionalStr,
   TICKET_SIGNING_KMS_KEY_ID: optionalStr,
   SES_FROM_ADDRESS: optionalStr,
+  /** How often the API process consumes outbox events and sends due notification emails (needs DATABASE_URL). */
+  NOTIFICATION_WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
   BEDROCK_EXTRACTION_MODEL_ID: optionalStr,
   BEDROCK_ASSISTANT_MODEL_ID: optionalStr,
   BEDROCK_EMBEDDING_MODEL_ID: optionalStr,

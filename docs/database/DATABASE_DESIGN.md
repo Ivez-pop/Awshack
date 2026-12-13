@@ -20,7 +20,7 @@ PostgreSQL 15+, single schema, SQL migrations in `infrastructure/database/migrat
 | 04 Poster AI | `poster_extractions`, `poster_extraction_fields`, `poster_extraction_issues` |
 | 05 Ticketing | `registrations`, `waitlist_entries`, `tickets`, `ticket_signing_keys` |
 | 06 Gates | `gates`, `gate_ticket_types`, `gate_assignments`, `scanner_devices`, `device_enrollment_codes`, `scan_events`, `attendance_records`, `scan_conflicts`, `certificates` |
-| 07 Notifications | `notifications`, `notification_deliveries`, `notification_preferences`, `event_announcements`, `chat_rooms`, `chat_messages`, `chat_mutes`, `event_questions`, `event_question_upvotes`, `polls`, `poll_options`, `poll_votes` |
+| 07 Notifications | `notifications`, `notification_deliveries`, `notification_preferences`, `event_announcements`, `chat_rooms`, `chat_messages`, `chat_mutes`, `event_questions`, `event_question_upvotes`, `polls`, `poll_options`, `poll_votes`; additions in migration `0004_communication.sql`: notification dedupe key and email retry schedule, announcement status/soft delete, question status and pinning, poll draft state and result visibility, moderation columns, `outbox_events.notified_at` |
 | 08 Assistant | `event_faqs`, `event_knowledge_versions`, `event_knowledge_documents`, `event_knowledge_chunks`, `assistant_conversations`, `assistant_messages`, `unanswered_questions` |
 | 09 Analytics | `analytics_events`, `analytics_event_daily`, `report_exports`, `event_faculty` (migration `0003_analytics.sql`) |
 | 10/11 | `reports`, `audit_logs`, `outbox_events` |

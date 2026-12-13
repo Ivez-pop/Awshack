@@ -1,7 +1,7 @@
 import { AppError } from '../../shared';
 import type { Principal } from '../../shared/types';
 import type { z } from 'zod';
-import { AnalyticsAccess } from './access';
+import { EventAccess as AnalyticsAccess } from '../../shared/event-access';
 import { toCsv } from './csv';
 import type { PgAnalyticsRepository, Range } from './pg-repository';
 import type * as s from './schemas';

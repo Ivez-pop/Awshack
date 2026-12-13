@@ -9,9 +9,10 @@ import { ErrorCodes } from '../src/shared/validation';
 import { domainHandlers, platformHandlers } from '../src/modules/handlers';
 import { GATE_FLOW_OPERATION_IDS } from '../src/modules/gates/gate-flow';
 import { ANALYTICS_OPERATION_IDS } from '../src/modules/analytics';
+import { NOTIFICATIONS_OPERATION_IDS } from '../src/modules/notifications';
 import { modules } from '../src/modules';
 
-const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS]);
+const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS, ...NOTIFICATIONS_OPERATION_IDS]);
 
 const schemaOf = (s: z.ZodType, io: 'input' | 'output') => {
   const { $schema: _omit, ...json } = z.toJSONSchema(s, { io, unrepresentable: 'any' }) as Record<string, unknown>;
