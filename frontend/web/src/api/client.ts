@@ -27,10 +27,11 @@ export interface RequestOptions<T> {
 export function createApiClient(opts: ApiClientOptions) {
   const doFetch = opts.fetch ?? fetch;
 
-  async function request<T = unknown>(method: string, path: string, o: RequestOptions<T> = {}): Promise<T> {
+  /** Sends the request and turns any non-2xx answer into an ApiError. */
+  async function send(method: string, path: string, o: RequestOptions<unknown>, accept: string): Promise<Response> {
     const url = new URL(path, opts.baseUrl);
     for (const [k, v] of Object.entries(o.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
-    const headers: Record<string, string> = { accept: 'application/json' };
+    const headers: Record<string, string> = { accept };
     const token = opts.getToken();
     if (token) headers.authorization = `Bearer ${token}`;
     if (o.body !== undefined) headers['content-type'] = 'application/json';
@@ -41,13 +42,22 @@ export function createApiClient(opts: ApiClientOptions) {
     } catch {
       throw new ApiError(0, 'NETWORK', 'Could not reach the server.');
     }
-    const json = (await res.json().catch(() => null)) as { data?: unknown; error?: { code: ErrorCode; message: string; requestId?: string; details?: unknown } } | null;
     if (!res.ok) {
-      const e = json?.error;
+      const e = ((await res.json().catch(() => null)) as { error?: { code: ErrorCode; message: string; requestId?: string; details?: unknown } } | null)?.error;
       throw new ApiError(res.status, e?.code ?? 'INTERNAL', e?.message ?? `Request failed (${res.status}).`, e?.requestId, e?.details);
     }
+    return res;
+  }
+
+  async function request<T = unknown>(method: string, path: string, o: RequestOptions<T> = {}): Promise<T> {
+    const json = (await (await send(method, path, o, 'application/json')).json().catch(() => null)) as { data?: unknown } | null;
     return (o.schema ? o.schema.parse(json?.data) : json?.data) as T;
   }
-  return { request };
+
+  /** For endpoints that answer with a file (CSV) instead of the JSON envelope. */
+  async function requestText(path: string, signal?: AbortSignal): Promise<string> {
+    return (await send('GET', path, { signal }, 'text/csv')).text();
+  }
+  return { request, requestText };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;

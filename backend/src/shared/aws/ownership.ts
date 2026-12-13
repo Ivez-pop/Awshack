@@ -13,6 +13,8 @@ export function createOwnershipResolver(store: GateFlowStore): OwnershipResolver
       let eventId: string | null;
       if (resource === 'event') eventId = id;
       else if (resource === 'gate') eventId = await store.getGateEventId(id);
+      else if (resource === 'conflict') eventId = await store.getConflictEventId(id);
+      else if (resource === 'ticket') eventId = await store.getTicketEventId(id);
       else return false;
       if (!eventId) return false;
       return (await store.getEvent(eventId))?.ownerSub === principal.userId;

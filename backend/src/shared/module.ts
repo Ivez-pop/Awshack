@@ -11,7 +11,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
  */
 export type RouteAuth = 'public' | 'authenticated' | 'device' | { roles: readonly Role[] };
 
-export type OwnershipResource = 'event' | 'organizer' | 'gate' | 'registration' | 'ticket' | 'poster_extraction' | 'device';
+export type OwnershipResource = 'event' | 'organizer' | 'gate' | 'registration' | 'ticket' | 'poster_extraction' | 'device' | 'conflict';
 
 export interface RouteSpec {
   operationId: string; // "<module>.<name>", globally unique

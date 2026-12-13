@@ -3,10 +3,11 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Card, EmptyState, ErrorState, Field, LoadingState } from '@cep/ui';
 import { CreateEventBody } from '@contracts/modules/events/schemas';
-import { CreateGateBody, HeadcountSchema } from '@contracts/modules/gates/schemas';
+import { CreateGateBody, HeadcountSchema, ManualAttendanceBody } from '@contracts/modules/gates/schemas';
 import type { ParticipantImportReport } from '@contracts/modules/events/schemas';
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
+import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
 import { rememberEvent } from '../recent-events';
@@ -40,6 +41,9 @@ export function EventWorkspacePage() {
       <p><code>{eventId}</code></p>
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
+      <ManualAttendance eventId={eventId} />
+      <Conflicts eventId={eventId} />
+      <AuditLog eventId={eventId} />
       <Participants eventId={eventId} />
     </div>
   );
@@ -118,6 +122,20 @@ function Participants({ eventId }: { eventId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  async function revoke(ticketId: string, email: string) {
+    const reason = window.prompt(`Revoke the ticket for ${email}? Scanners reject it at once when online and after their next refresh when offline.\n\nReason (3+ characters):`);
+    if (reason === null) return;
+    setBusy(true); setError(null);
+    try { await flow.revokeTicket(ticketId, { reason }); reload(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); } finally { setBusy(false); }
+  }
+
+  async function downloadCsv() {
+    setBusy(true); setError(null);
+    try { downloadText(`attendance-${eventId}.csv`, await flow.attendanceCsv(eventId)); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Download failed'); } finally { setBusy(false); }
+  }
+
   async function run(dryRun: boolean) {
     if (!csv) return;
     setBusy(true); setError(null);
@@ -136,7 +154,7 @@ function Participants({ eventId }: { eventId: string }) {
         setCsv(f ? await f.text() : null); setFileName(f?.name ?? '');
       }} />
       {csv && <p>{fileName} loaded. <Button type="button" variant="ghost" disabled={busy} onClick={() => void run(true)}>Check (no emails sent)</Button> <Button type="button" disabled={busy} onClick={() => void run(false)}>Import and send tickets</Button></p>}
-      {error && <ErrorState title="Import failed" message={error} />}
+      {error && <ErrorState title="Request failed" message={error} />}
       {report && (
         <div role="status">
           <p><strong>{report.dryRun ? 'Check result' : 'Imported'}:</strong> {report.r.accepted} accepted, {report.r.rejected} rejected
@@ -148,9 +166,132 @@ function Participants({ eventId }: { eventId: string }) {
       {state.status === 'error' && <ErrorState title="Could not load participants" message={state.error.message} onRetry={reload} />}
       {state.status === 'success' && state.data.length === 0 && <EmptyState title="No participants yet" />}
       {state.status === 'success' && state.data.length > 0 && (
-        <table><thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead>
-          <tbody>{state.data.map((p) => <tr key={p.userId}><td>{p.displayName}</td><td>{p.email}</td><td>{p.status}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th></th></tr></thead>
+          <tbody>{state.data.map((p) => <tr key={p.userId}><td>{p.displayName}</td><td>{p.email}</td><td>{p.status}</td><td>{p.status !== 'revoked' && <Button type="button" variant="ghost" disabled={busy} onClick={() => void revoke(p.userId, p.email)}>Revoke</Button>}</td></tr>)}</tbody></table>
       )}
+      <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>{' '}
+      <Button type="button" variant="ghost" disabled={busy} onClick={() => void downloadCsv()}>Download attendance CSV</Button>
+    </Card>
+  );
+}
+
+const OUTCOME: Record<string, string> = {
+  accepted: 'Recorded', duplicate: 'Already used: no change', not_admitted: 'Not inside: no change', gate_full: 'Gate is full: not admitted',
+  expired: 'Ticket expired: not admitted', revoked: 'Ticket revoked: not admitted',
+};
+
+/** For when a QR cannot be scanned. The server applies the same one-entry-per-ticket rule as the scanner and stores the reason with the action. */
+function ManualAttendance({ eventId }: { eventId: string }) {
+  const loadGates = useCallback((signal: AbortSignal) => flow.listGates(eventId, signal), [eventId]);
+  const loadPeople = useCallback((signal: AbortSignal) => flow.listParticipants(eventId, signal), [eventId]);
+  const gates = useAsync(loadGates).state;
+  const people = useAsync(loadPeople).state;
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const { errors, submitError, pending, submit } = useForm(ManualAttendanceBody.extend({ gateId: z.uuid({ error: 'Choose a gate' }), registrationId: z.uuid({ error: 'Choose a participant' }) }), async ({ gateId, ...body }) => {
+    const r = await flow.manualAttendance(gateId, body);
+    setOutcome(OUTCOME[r.result] ?? r.result);
+  });
+  return (
+    <Card title="Manual entry">
+      <p>Use only when a QR code cannot be scanned. The reason is stored with who recorded it.</p>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); setOutcome(null); void submit(e.currentTarget); }}>
+        <div className="cep-field">
+          <label htmlFor="m-gate">Gate</label>
+          <select id="m-gate" name="gateId" defaultValue="">
+            <option value="" disabled>Choose a gate</option>
+            {gates.status === 'success' && gates.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+          {errors.gateId && <p role="alert" className="cep-error-text">{errors.gateId}</p>}
+        </div>
+        <div className="cep-field">
+          <label htmlFor="m-person">Participant</label>
+          <select id="m-person" name="registrationId" defaultValue="">
+            <option value="" disabled>Choose a participant</option>
+            {people.status === 'success' && people.data.map((p) => <option key={p.userId} value={p.userId}>{p.displayName} · {p.email}</option>)}
+          </select>
+          {errors.registrationId && <p role="alert" className="cep-error-text">{errors.registrationId}</p>}
+        </div>
+        <div className="cep-field">
+          <label htmlFor="m-dir">Direction</label>
+          <select id="m-dir" name="direction" defaultValue="entry"><option value="entry">Entry</option><option value="exit">Exit</option></select>
+        </div>
+        <Field label="Reason (required)" name="reason" error={errors.reason} />
+        {submitError && <ErrorState title="Could not record" message={submitError} />}
+        {outcome && <p role="status"><strong>{outcome}</strong></p>}
+        <Button type="submit" disabled={pending}>{pending ? 'Recording…' : 'Record'}</Button>
+      </form>
+    </Card>
+  );
+}
+
+const KIND: Record<string, string> = {
+  offline_double_entry: 'Same ticket admitted twice (a phone was offline)', headcount_mismatch: 'Admitted offline but the gate was full',
+  revoked_ticket: 'Admitted offline, ticket was revoked', expired_ticket: 'Admitted offline, ticket was expired', duplicate_entry: 'Duplicate entry', wrong_gate: 'Wrong gate',
+};
+
+/** Disagreements between a phone and the server. Resolving or dismissing records who decided and why; it never changes the headcount. */
+function Conflicts({ eventId }: { eventId: string }) {
+  const load = useCallback((signal: AbortSignal) => flow.listConflicts(eventId, signal), [eventId]);
+  const { state, reload } = useAsync(load);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  async function decide(id: string, resolution: 'resolved' | 'dismissed') {
+    setError(null);
+    try { await flow.resolveConflict(id, { resolution, ...(note.trim() ? { note: note.trim() } : {}) }); setNote(''); reload(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); }
+  }
+  return (
+    <Card title="Scan conflicts">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load conflicts" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && state.data.length === 0 && <EmptyState title="No conflicts" hint="A conflict appears when an offline phone admitted someone the server would not." />}
+      {state.status === 'success' && state.data.length > 0 && (
+        <>
+          <Field label="Note for the next decision (optional)" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <ul>
+            {state.data.map((c) => (
+              <li key={c.id}>
+                <strong>{KIND[c.kind] ?? c.kind}</strong> · {c.status}{c.resolvedAt ? ` ${new Date(c.resolvedAt).toLocaleString()}` : ''}{c.note ? ` · “${c.note}”` : ''}
+                <br /><small>detected {new Date(c.detectedAt).toLocaleString()} · ticket {c.ticketId ?? 'unknown'}</small>{' '}
+                {c.status === 'open' && <>
+                  <Button type="button" variant="ghost" onClick={() => void decide(c.id, 'resolved')}>Resolve</Button>{' '}
+                  <Button type="button" variant="ghost" onClick={() => void decide(c.id, 'dismissed')}>Dismiss</Button>
+                </>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && <ErrorState title="Could not update" message={error} />}
+      <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
+    </Card>
+  );
+}
+
+/** Every scan attempt, newest first (the API returns oldest first). Shows the reason and who recorded manual entries. */
+function AuditLog({ eventId }: { eventId: string }) {
+  const load = useCallback((signal: AbortSignal) => flow.scanAuditLog(eventId, signal), [eventId]);
+  const { state, reload } = useAsync(load);
+  return (
+    <Card title="Scan audit log">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load the audit log" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && state.data.length === 0 && <EmptyState title="No scans yet" />}
+      {state.status === 'success' && state.data.length > 0 && (
+        <table>
+          <thead><tr><th>Received</th><th>Result</th><th>Direction</th><th>Method</th><th>Ticket</th><th>Details</th></tr></thead>
+          <tbody>
+            {[...state.data].reverse().slice(0, 200).map((r) => (
+              <tr key={r.scanId}>
+                <td>{new Date(r.receivedAt).toLocaleString()}</td><td>{r.result}</td><td>{r.direction}</td><td>{r.method}</td>
+                <td><code>{r.ticketId ? r.ticketId.slice(0, 8) : '-'}</code></td>
+                <td>{r.reason ? `${r.reason} (by ${r.actorId?.slice(0, 8) ?? '?'})` : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {state.status === 'success' && state.data.length > 200 && <p>Showing the latest 200 of {state.data.length}.</p>}
       <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
     </Card>
   );

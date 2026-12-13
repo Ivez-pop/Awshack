@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import type { SCAN_RESULTS } from '../types';
+import type { CONFLICT_KINDS, CONFLICT_STATUSES, SCAN_RESULTS } from '../types';
 
 /**
  * Single-table design for the gate flow. Every item has PK/SK (strings).
@@ -27,13 +27,33 @@ export interface GateItem { gateId: string; eventId: string; name: string; capac
 export interface TicketItem {
   ticketId: string; eventId: string; email: string; name: string; state: 'issued' | 'inside' | 'left';
   expiresAt: string; emailStatus: 'pending' | 'sent' | 'failed'; enteredAt?: string; exitedAt?: string; entryGateId?: string; entryScanId?: string;
+  /** Set once by revokeTicket. A revoked ticket cannot enter; leaving is still recorded so the headcount stays true. */
+  revoked?: boolean; revokedAt?: string; revokedReason?: string; revokedBy?: string;
 }
 export interface ScanRecord {
-  scanId: string; eventId: string; gateId: string; deviceId: string; ticketId: string | null; direction: Direction;
-  method: 'qr_online' | 'qr_offline'; result: ScanResult; scannedAt: string; receivedAt: string; localResult?: string;
+  scanId: string; eventId: string; gateId: string; deviceId: string | null; ticketId: string | null; direction: Direction;
+  method: 'qr_online' | 'qr_offline' | 'manual'; result: ScanResult; scannedAt: string; receivedAt: string; localResult?: string;
   duplicateOfScanId?: string; conflictId?: string;
+  /** Manual entries only: why the organiser overrode the scanner, and who (verified token sub). */
+  reason?: string; actorSub?: string;
+}
+export type ConflictKind = (typeof CONFLICT_KINDS)[number];
+export interface ConflictItem {
+  id: string; eventId: string; ticketId: string | null; kind: ConflictKind; status: (typeof CONFLICT_STATUSES)[number]; scanIds: string[]; detectedAt: string;
+  resolvedAt?: string; resolvedBy?: string; note?: string;
 }
 export interface DeviceItem { deviceId: string; eventId: string; gateId: string; name: string; publicKey: string; status: 'active' | 'revoked' }
+
+/**
+ * A conflict means the device and the server disagree about something the phone already acted on: it admitted a person
+ * the server will not (or counts twice). A phone that itself said "duplicate" or rejected the scan knew; nothing to review.
+ */
+export function conflictKindFor(rec: ScanRecord): ConflictKind | null {
+  if (rec.method !== 'qr_offline') return null;
+  if (rec.result === 'duplicate') return rec.localResult === 'duplicate' ? null : 'offline_double_entry';
+  if (rec.localResult !== 'accepted') return null;
+  return ({ gate_full: 'headcount_mismatch', revoked: 'revoked_ticket', expired: 'expired_ticket' } as Partial<Record<ScanResult, ConflictKind>>)[rec.result] ?? null;
+}
 
 export const sha256Hex = (s: string) => createHash('sha256').update(s).digest('hex');
 const ev = (e: string) => `EVENT#${e}`;
@@ -89,6 +109,7 @@ export class GateFlowStore {
       await this.db.send(new TransactWriteCommand({ TransactItems: [
         { Put: { TableName: this.table, Item: { PK: ev(eventId), SK: `EMAIL#${sha256Hex(p.email)}`, ticketId: t.ticketId }, ConditionExpression: 'attribute_not_exists(PK)' } },
         { Put: { TableName: this.table, Item: { PK: ev(eventId), SK: `TICKET#${t.ticketId}`, ...t } } },
+        { Put: { TableName: this.table, Item: { PK: `TICKET#${t.ticketId}`, SK: 'META', eventId } } }, // lets ownership resolve a ticket id alone
       ] }));
       return t;
     } catch (e) {
@@ -97,6 +118,24 @@ export class GateFlowStore {
     }
   }
   getTicket(eventId: string, ticketId: string) { return this.get<TicketItem>(ev(eventId), `TICKET#${ticketId}`); }
+  /** null for tickets issued before ticket pointers existed: those cannot be revoked through the API. */
+  async getTicketEventId(ticketId: string): Promise<string | null> { return (await this.get<{ eventId: string }>(`TICKET#${ticketId}`, 'META'))?.eventId ?? null; }
+  /** Marks the ticket revoked, once. Revoking again changes nothing and returns the stored ticket. Null if the ticket does not exist. */
+  async revokeTicket(eventId: string, ticketId: string, r: { reason: string; by: string; at: string }): Promise<{ ticket: TicketItem; changed: boolean } | null> {
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: `TICKET#${ticketId}` }, ReturnValues: 'ALL_NEW',
+        ConditionExpression: 'attribute_exists(PK) AND attribute_not_exists(revoked)',
+        UpdateExpression: 'SET revoked = :t, revokedAt = :at, revokedReason = :why, revokedBy = :by',
+        ExpressionAttributeValues: { ':t': true, ':at': r.at, ':why': r.reason, ':by': r.by },
+      }));
+      return { ticket: out.Attributes as TicketItem, changed: true };
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      const current = await this.getTicket(eventId, ticketId);
+      return current ? { ticket: current, changed: false } : null;
+    }
+  }
   listTickets(eventId: string) { return this.queryPrefix<TicketItem>(ev(eventId), 'TICKET#'); }
   async setEmailStatus(eventId: string, ticketId: string, status: 'sent' | 'failed') {
     await this.db.send(new UpdateCommand({
@@ -146,8 +185,10 @@ export class GateFlowStore {
 
   /** Records a scan that failed before reaching the ticket (bad signature, expired, wrong event ...). Idempotent. */
   async recordRejected(rec: ScanRecord): Promise<ScanRecord> {
-    await this.putScan(rec);
-    return (await this.getScan(rec.eventId, rec.scanId)) ?? rec;
+    const kind = conflictKindFor(rec);
+    const withConflict = kind ? { ...rec, conflictId: await this.putConflict(rec.eventId, rec.ticketId, kind, [rec.duplicateOfScanId, rec.scanId], rec.scanId) } : rec;
+    await this.putScan(withConflict);
+    return (await this.getScan(rec.eventId, rec.scanId)) ?? withConflict;
   }
 
   /**
@@ -169,7 +210,7 @@ export class GateFlowStore {
       await this.db.send(new TransactWriteCommand({ TransactItems: [
         { Update: entry ? {
           TableName, Key: { PK: ev(rec.eventId), SK: `TICKET#${rec.ticketId}` },
-          ConditionExpression: '#s = :issued',
+          ConditionExpression: '#s = :issued AND attribute_not_exists(revoked)',
           UpdateExpression: 'SET #s = :inside, enteredAt = :at, entryGateId = :g, entryScanId = :sid',
           ExpressionAttributeNames: { '#s': 'state' },
           ExpressionAttributeValues: { ':issued': 'issued', ':inside': 'inside', ':at': rec.scannedAt, ':g': rec.gateId, ':sid': rec.scanId },
@@ -199,19 +240,51 @@ export class GateFlowStore {
       if (codes[0] === 'ConditionalCheckFailed') {
         const fresh = (await this.getTicket(rec.eventId, rec.ticketId)) ?? ticket;
         if (!entry) return this.recordRejected({ ...rec, result: 'not_admitted', receivedAt });
-        const conflictId = rec.method === 'qr_offline' ? await this.putConflict(rec.eventId, rec.ticketId, [fresh.entryScanId, rec.scanId]) : undefined;
-        return this.recordRejected({ ...rec, result: 'duplicate', receivedAt, duplicateOfScanId: fresh.entryScanId, conflictId });
+        if (fresh.revoked) return this.recordRejected({ ...rec, result: 'revoked', receivedAt });
+        return this.recordRejected({ ...rec, result: 'duplicate', receivedAt, duplicateOfScanId: fresh.entryScanId });
       }
       if (codes[1] === 'ConditionalCheckFailed') return this.recordRejected({ ...rec, result: 'gate_full', receivedAt });
       throw e;
     }
   }
 
-  private async putConflict(eventId: string, ticketId: string, scanIds: (string | undefined)[]): Promise<string> {
-    const id = randomUUID();
-    await this.db.send(new PutCommand({ TableName: this.table, Item: { PK: ev(eventId), SK: `CONFLICT#${id}`, id, eventId, ticketId, kind: 'offline_double_entry', status: 'open', scanIds: scanIds.filter(Boolean), detectedAt: new Date().toISOString() } }));
+  /**
+   * The id is the offending scan's id, so a retry after a crash writes the same conflict instead of a second one.
+   * A pointer item (CONFLICT#<id> -> event) lets ownership resolve a conflict from its id alone.
+   */
+  private async putConflict(eventId: string, ticketId: string | null, kind: ConflictKind, scanIds: (string | undefined)[], id: string): Promise<string> {
+    const item: ConflictItem = { id, eventId, ticketId, kind, status: 'open', scanIds: scanIds.filter((x): x is string => !!x), detectedAt: new Date().toISOString() };
+    try {
+      await this.db.send(new TransactWriteCommand({ TransactItems: [
+        { Put: { TableName: this.table, Item: { PK: ev(eventId), SK: `CONFLICT#${id}`, ...item }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName: this.table, Item: { PK: `CONFLICT#${id}`, SK: 'META', eventId } } },
+      ] }));
+    } catch (e) {
+      if (!(e instanceof TransactionCanceledException)) throw e; // already written by an earlier attempt
+    }
     return id;
   }
+
+  async listConflicts(eventId: string) { return this.queryPrefix<ConflictItem>(ev(eventId), 'CONFLICT#'); }
+  async getConflictEventId(conflictId: string): Promise<string | null> { return (await this.get<{ eventId: string }>(`CONFLICT#${conflictId}`, 'META'))?.eventId ?? null; }
+  /** Only an open conflict can be resolved; the conditional update is the lock. Returns the stored conflict (already resolved ones unchanged), or null if unknown. */
+  async resolveConflict(eventId: string, id: string, r: { resolution: 'resolved' | 'dismissed'; note?: string; by: string; at: string }): Promise<{ conflict: ConflictItem; changed: boolean } | null> {
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: `CONFLICT#${id}` }, ReturnValues: 'ALL_NEW',
+        ConditionExpression: 'attribute_exists(PK) AND #st = :open',
+        UpdateExpression: 'SET #st = :res, resolvedAt = :at, resolvedBy = :by, note = :note',
+        ExpressionAttributeNames: { '#st': 'status' },
+        ExpressionAttributeValues: { ':open': 'open', ':res': r.resolution, ':at': r.at, ':by': r.by, ':note': r.note ?? null },
+      }));
+      return { conflict: out.Attributes as ConflictItem, changed: true };
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      const current = await this.get<ConflictItem>(ev(eventId), `CONFLICT#${id}`);
+      return current ? { conflict: current, changed: false } : null;
+    }
+  }
+  listScans(eventId: string) { return this.queryPrefix<ScanRecord>(ev(eventId), 'SCAN#'); }
 
   async headcount(eventId: string) {
     const gates = await this.listGates(eventId);

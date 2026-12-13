@@ -1,15 +1,16 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { toCsv } from '../analytics';
 import { AppError, signTicketToken, verifyTicketToken } from '../../shared';
 import type { Handler, HandlerMap } from '../../shared';
 import type { CreateEventBody, ParticipantImportBody } from '../events';
 import type * as gates from './schemas';
+import type * as tickets from '../ticketing/schemas';
 import type { Principal } from '../../shared/types';
 import type { KmsTicketSigner, TicketMailer } from '../ticketing';
 import type { z } from 'zod';
 import { DEVICE_TOKEN_PREFIX } from '../../shared/aws/cognito-auth';
 import { parseParticipants } from '../../shared/aws/participants-csv';
-import type { GateFlowStore } from '../../shared/aws/store';
+import type { ConflictItem, GateFlowStore } from '../../shared/aws/store';
 import { sha256Hex } from '../../shared/aws/store';
 import type { Direction, ScanRecord, ScanResult } from '../../shared/aws/store';
 
@@ -33,7 +34,8 @@ const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
 export const GATE_FLOW_OPERATION_IDS = [
   'events.create', 'events.importParticipants', 'events.listParticipants', 'gates.create', 'gates.list', 'gates.createEnrollmentCode',
   'gates.enrollDevice', 'gates.getDeviceConfig', 'gates.submitScan', 'gates.syncScans', 'gates.headcount', 'gates.exportAttendance',
-  'ticketing.getVerificationKeys', 'ticketing.getOfflineSnapshot',
+  'ticketing.getVerificationKeys', 'ticketing.getOfflineSnapshot', 'gates.manualAttendance',
+  'gates.listConflicts', 'gates.resolveConflict', 'gates.scanAuditLog', 'ticketing.revokeTicket',
 ] as const;
 
 /** Handlers for the serverless gate flow only. Every other operationId stays unregistered (HTTP 501). */
@@ -91,7 +93,7 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
 
   const listParticipants: Handler = async ({ params }) => {
     const tickets = await store.listTickets(params.eventId!);
-    return { items: tickets.map((t) => ({ userId: t.ticketId, email: t.email, displayName: t.name, status: t.state })), nextCursor: null };
+    return { items: tickets.map((t) => ({ userId: t.ticketId, email: t.email, displayName: t.name, status: t.revoked ? 'revoked' : t.state })), nextCursor: null };
   };
 
   const enrollmentCode: Handler = async ({ params }) => {
@@ -154,12 +156,72 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     return { outcomes };
   };
 
+  /**
+   * Organiser override when a QR cannot be scanned. Goes through the same atomic admit() as a scan, so the one-entry-per-ticket
+   * rule, gate capacity and headcount behave identically; a repeat answers `duplicate` (pointing at the first). Every attempt is stored with reason and actor.
+   */
+  const manualAttendance: Handler = async ({ principal, params, body }) => {
+    const u = user(principal);
+    const b = body as Body<typeof gates.ManualAttendanceBody>;
+    const eventId = await store.getGateEventId(params.gateId!);
+    if (!eventId) throw new AppError('NOT_FOUND', 'Gate not found.');
+    const ticket = await store.getTicket(eventId, b.registrationId);
+    if (!ticket) throw new AppError('NOT_FOUND', 'Participant not found for this event.');
+    const at = now();
+    const rec = { scanId: randomUUID(), eventId, gateId: params.gateId!, deviceId: null, ticketId: ticket.ticketId, direction: b.direction as Direction, method: 'manual' as const, scannedAt: at.toISOString(), reason: b.reason, actorSub: u.userId };
+    if (Date.parse(ticket.expiresAt) <= at.getTime()) return outcome(await store.recordRejected({ ...rec, result: 'expired', receivedAt: at.toISOString() }));
+    return outcome(await store.admit(rec));
+  };
+
+  const conflictView = (c: ConflictItem) => ({
+    id: c.id, eventId: c.eventId, ticketId: c.ticketId, kind: c.kind, status: c.status, scanIds: c.scanIds, detectedAt: c.detectedAt,
+    ...(c.resolvedAt ? { resolvedAt: c.resolvedAt, resolvedBy: c.resolvedBy, note: c.note ?? undefined } : {}),
+  });
+  const listConflicts: Handler = async ({ params }) => {
+    const all = await store.listConflicts(params.eventId!);
+    return { items: all.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt)).map(conflictView), nextCursor: null };
+  };
+  /** Open -> resolved|dismissed exactly once. Repeating the same decision is a no-op; a different decision on a closed conflict is a 409. */
+  const resolveConflict: Handler = async ({ principal, params, body }) => {
+    const u = user(principal);
+    const b = body as Body<typeof gates.ResolveConflictBody>;
+    const eventId = await store.getConflictEventId(params.conflictId!);
+    const r = eventId ? await store.resolveConflict(eventId, params.conflictId!, { resolution: b.resolution, note: b.note, by: u.userId, at: now().toISOString() }) : null;
+    if (!r) throw new AppError('NOT_FOUND', 'Conflict not found.');
+    if (!r.changed && r.conflict.status !== b.resolution) throw new AppError('CONFLICT', `Conflict was already ${r.conflict.status}.`);
+    return conflictView(r.conflict);
+  };
+  /** Every scan attempt, accepted or not, oldest first. shortcut: returns all of an event's scans in one page; add cursor paging beyond a few thousand scans. */
+  const scanAuditLog: Handler = async ({ params }) => {
+    const scans = await store.listScans(params.eventId!);
+    return {
+      items: scans.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)).map((r) => ({
+        scanId: r.scanId, ticketId: r.ticketId, gateId: r.gateId, deviceId: r.deviceId, direction: r.direction, method: r.method, result: r.result,
+        scannedAt: r.scannedAt, receivedAt: r.receivedAt, ...(r.reason ? { reason: r.reason } : {}), ...(r.actorSub ? { actorId: r.actorSub } : {}),
+      })),
+      nextCursor: null,
+    };
+  };
+
+  /**
+   * Revocation is a flag on the ticket, checked by the same conditional write that admits entry, so an online scan after this call
+   * returns `revoked` immediately. Offline phones learn of it when they next fetch the offline snapshot. Someone already inside can still leave.
+   */
+  const revokeTicket: Handler = async ({ principal, params, body }) => {
+    const u = user(principal);
+    const b = body as Body<typeof tickets.RevokeTicketBody>;
+    const eventId = await store.getTicketEventId(params.ticketId!);
+    const r = eventId ? await store.revokeTicket(eventId, params.ticketId!, { reason: b.reason, by: u.userId, at: now().toISOString() }) : null;
+    if (!r) throw new AppError('NOT_FOUND', 'Ticket not found.');
+    return { ok: true };
+  };
+
   const headcount: Handler = ({ params }) => store.headcount(params.eventId!);
 
   const exportAttendance: Handler = async ({ params }) => {
     const tickets = await store.listTickets(params.eventId!);
     return toCsv(['ticket_id', 'name', 'email', 'status', 'entered_at', 'exited_at', 'entry_gate_id'],
-      tickets.map((t) => [t.ticketId, t.name, t.email, t.state, t.enteredAt ?? '', t.exitedAt ?? '', t.entryGateId ?? '']));
+      tickets.map((t) => [t.ticketId, t.name, t.email, t.revoked ? 'revoked' : t.state, t.enteredAt ?? '', t.exitedAt ?? '', t.entryGateId ?? '']));
   };
 
   const verificationKeys: Handler = async ({ principal, params }) => {
@@ -170,7 +232,8 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   const offlineSnapshot: Handler = async (ctx) => {
     const { keys } = (await verificationKeys(ctx)) as { keys: unknown[] };
     // No revocation feature exists in this flow, so the revocation list is always empty (documented limitation).
-    return { eventId: ctx.params.eventId!, generatedAt: now().toISOString(), revokedTicketIds: [], allowedTicketTypeIds: [], keys };
+    const revokedTicketIds = (await store.listTickets(ctx.params.eventId!)).filter((t) => t.revoked).map((t) => t.ticketId);
+    return { eventId: ctx.params.eventId!, generatedAt: now().toISOString(), revokedTicketIds, allowedTicketTypeIds: [], keys };
   };
 
   return {
@@ -188,6 +251,11 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     'gates.submitScan': submitScan,
     'gates.syncScans': syncScans,
     'gates.headcount': headcount,
+    'gates.manualAttendance': manualAttendance,
+    'gates.listConflicts': listConflicts,
+    'gates.resolveConflict': resolveConflict,
+    'gates.scanAuditLog': scanAuditLog,
+    'ticketing.revokeTicket': revokeTicket,
     'gates.exportAttendance': exportAttendance,
     'ticketing.getVerificationKeys': verificationKeys,
     'ticketing.getOfflineSnapshot': offlineSnapshot,

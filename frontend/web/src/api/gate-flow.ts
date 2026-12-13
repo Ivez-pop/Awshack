@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { CreateEventBody, EventSchema, ParticipantImportReport, ParticipantSchema } from '@contracts/modules/events/schemas';
-import { CreateGateBody, EnrollmentCodeSchema, GateSchema, HeadcountSchema } from '@contracts/modules/gates/schemas';
+import { CreateGateBody, EnrollmentCodeSchema, GateSchema, HeadcountSchema, ManualAttendanceBody, ResolveConflictBody, ScanAuditSchema, ScanConflictSchema, ScanOutcome } from '@contracts/modules/gates/schemas';
+import { RevokeTicketBody } from '@contracts/modules/ticketing/schemas';
+import { OkMessage } from '@contracts/shared/validation';
 import type { ApiClient } from './client';
 
 /**
@@ -15,5 +17,11 @@ export const gateFlowApi = (api: ApiClient) => ({
     api.request('POST', `/v1/events/${eventId}/participants/import`, { body: { csv, dryRun }, schema: ParticipantImportReport }),
   listParticipants: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/participants`, { schema: z.array(ParticipantSchema), signal }),
   headcount: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/headcount`, { schema: HeadcountSchema, signal }),
+  attendanceCsv: (eventId: string, signal?: AbortSignal) => api.requestText(`/v1/events/${eventId}/attendance.csv`, signal),
+  manualAttendance: (gateId: string, body: z.input<typeof ManualAttendanceBody>) => api.request('POST', `/v1/gates/${gateId}/manual-attendance`, { body, schema: ScanOutcome }),
+  listConflicts: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/scan-conflicts`, { schema: z.array(ScanConflictSchema), signal }),
+  resolveConflict: (conflictId: string, body: z.input<typeof ResolveConflictBody>) => api.request('POST', `/v1/scan-conflicts/${conflictId}/resolution`, { body, schema: ScanConflictSchema }),
+  scanAuditLog: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/scan-audit-log`, { schema: z.array(ScanAuditSchema), signal }),
+  revokeTicket: (ticketId: string, body: z.input<typeof RevokeTicketBody>) => api.request('POST', `/v1/tickets/${ticketId}/revoke`, { body, schema: OkMessage }),
   createEnrollmentCode: (gateId: string) => api.request('POST', `/v1/gates/${gateId}/device-enrollment-codes`, { schema: EnrollmentCodeSchema }),
 });

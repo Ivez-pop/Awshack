@@ -42,12 +42,16 @@ export const HeadcountSchema = z.object({
 export const ScanConflictSchema = z.object({
   id: IdSchema, eventId: IdSchema, ticketId: IdSchema.nullable(), kind: z.enum(CONFLICT_KINDS),
   status: z.enum(CONFLICT_STATUSES), scanIds: z.array(IdSchema), detectedAt: IsoDateTime,
+  /** Set once an organiser has resolved or dismissed the conflict. */
+  resolvedAt: IsoDateTime.optional(), resolvedBy: UserIdSchema.optional(), note: z.string().optional(),
 });
 export const ResolveConflictBody = z.object({ resolution: z.enum(['resolved', 'dismissed']), note: z.string().max(500).optional() });
 export const ScanAuditSchema = z.object({
   scanId: IdSchema, ticketId: IdSchema.nullable(), gateId: IdSchema, deviceId: IdSchema.nullable(),
   direction: z.enum(SCAN_DIRECTIONS), method: z.enum(SCAN_METHODS), result: z.enum(SCAN_RESULTS),
   scannedAt: IsoDateTime, receivedAt: IsoDateTime,
+  /** Manual entries only: why it was done and by whom. */
+  reason: z.string().optional(), actorId: UserIdSchema.optional(),
 });
 export const CertificateSchema = z.object({
   id: IdSchema, eventId: IdSchema, userId: UserIdSchema, verificationCode: z.string(), issuedAt: IsoDateTime, downloadUrl: z.url().nullable(),
