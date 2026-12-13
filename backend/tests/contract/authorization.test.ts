@@ -14,6 +14,10 @@ describe('every route is authorised', () => {
       .filter((r) => typeof r.auth === 'object' && resourceParams.some((p) => r.path.includes(`{${p}}`)) && !r.ownership)
       .filter((r) => !(r.auth as { roles: string[] }).roles.every((x) => x === 'admin')) // admin-only routes need no owner
       .map((r) => r.operationId);
-    expect(gaps).toEqual(['ticketing.register']); // student self-service on a public event: not an owner action
+    expect(gaps).toEqual([
+      'ticketing.register', // student self-service on a public event: not an owner action
+      // analytics checks organizer membership or faculty assignment in AnalyticsAccess (tests/modules/analytics/analytics.security.test.ts)
+      'analytics.eventMetric', 'analytics.gateReport', 'analytics.participantReport', 'analytics.attendanceCsv',
+    ]);
   });
 });

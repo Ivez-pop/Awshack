@@ -22,7 +22,7 @@ PostgreSQL 15+, single schema, SQL migrations in `infrastructure/database/migrat
 | 06 Gates | `gates`, `gate_ticket_types`, `gate_assignments`, `scanner_devices`, `device_enrollment_codes`, `scan_events`, `attendance_records`, `scan_conflicts`, `certificates` |
 | 07 Notifications | `notifications`, `notification_deliveries`, `notification_preferences`, `event_announcements`, `chat_rooms`, `chat_messages`, `chat_mutes`, `event_questions`, `event_question_upvotes`, `polls`, `poll_options`, `poll_votes` |
 | 08 Assistant | `event_faqs`, `event_knowledge_versions`, `event_knowledge_documents`, `event_knowledge_chunks`, `assistant_conversations`, `assistant_messages`, `unanswered_questions` |
-| 09 Analytics | `analytics_events`, `analytics_event_daily`, `report_exports` |
+| 09 Analytics | `analytics_events`, `analytics_event_daily`, `report_exports`, `event_faculty` (migration `0003_analytics.sql`) |
 | 10/11 | `reports`, `audit_logs`, `outbox_events` |
 
 ## Key relationships
