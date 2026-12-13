@@ -7,12 +7,14 @@ import type { z } from 'zod';
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
 import { registrationApi } from '../api/registrations';
+import { adminApi } from '../api/admin';
 import { useAsync } from '../api/use-async';
 import { useAuth } from '../auth/auth-context';
 import { when } from './discover';
 
 const reg = registrationApi(api);
 const flow = gateFlowApi(api);
+const admin = adminApi(api);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 
 export function EventPage() {
@@ -23,9 +25,16 @@ export function EventPage() {
   const [result, setResult] = useState<z.infer<typeof RegistrationSchema> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [reported, setReported] = useState(false);
   async function register() {
     setPending(true); setError(null);
     try { setResult(await reg.register(eventId)); } catch (e) { setError(message(e)); } finally { setPending(false); }
+  }
+  async function report() {
+    const reason = window.prompt('What is wrong with this event? An admin will review it.')?.trim();
+    if (!reason) return;
+    setError(null);
+    try { await admin.fileReport({ targetType: 'event', targetId: eventId, reason }); setReported(true); } catch (e) { setError(message(e)); }
   }
   if (state.status === 'loading') return <LoadingState />;
   if (state.status === 'error') return <ErrorState title="Could not load the event" message={state.error.message} />;
@@ -57,6 +66,8 @@ export function EventPage() {
       {e.status === 'published' && session && !result && <Button type="button" disabled={pending} onClick={() => void register()}>{pending ? 'Registering…' : 'Register'}</Button>}
       {error && <ErrorState title="Could not register" message={error} />}
       {result?.status === 'confirmed' && <p role="status">You are registered. Your ticket was emailed and is under <Link to="/tickets">My tickets</Link>.</p>}
+      {session && !reported && <p><Button type="button" variant="ghost" onClick={() => void report()}>Report this event</Button></p>}
+      {reported && <p role="status">Thanks. An admin will review your report.</p>}
       {result?.status === 'waitlisted' && <p role="status">The event is full. You are number {result.waitlistPosition} on the waitlist; your ticket is issued automatically if a seat opens. See <Link to="/tickets">My tickets</Link>.</p>}
     </div>
   );
