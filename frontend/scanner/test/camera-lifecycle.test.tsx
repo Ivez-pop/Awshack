@@ -22,9 +22,9 @@ beforeEach(async () => {
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', ((await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair).publicKey));
   // A fresh array on every call, exactly like a real response: this is what used to rebuild the engine on every sync.
   vi.stubGlobal('fetch', async (url: URL | string) => {
-    if (String(url).includes('ticket-verification-keys')) {
+    if (String(url).includes('offline-snapshot')) {
       keyFetches++;
-      return new Response(JSON.stringify({ data: { keys: [{ kid: 'k1', algorithm: 'Ed25519', publicKey: btoa(String.fromCharCode(...raw)), notAfter: null }] } }), { status: 200 });
+      return new Response(JSON.stringify({ data: { eventId: EVENT, generatedAt: '2026-03-14T09:00:00.000Z', revokedTicketIds: [], allowedTicketTypeIds: [], keys: [{ kid: 'k1', algorithm: 'Ed25519', publicKey: btoa(String.fromCharCode(...raw)), notAfter: null }] } }), { status: 200 });
     }
     return new Response(JSON.stringify({ data: { outcomes: [] } }), { status: 200 });
   });

@@ -25,9 +25,11 @@ async function setup() {
     submitScan: async (s) => { if (!api.online) throw new ScannerApiError(0, 'offline'); calls.submit.push(s); return { scanId: s.scanId, result: api.serverResult as never }; },
     syncScans: async (scans) => { if (!api.online) throw new ScannerApiError(0, 'offline'); calls.sync.push(scans); return (api.syncImpl ? api.syncImpl(scans) : scans.map((s) => ({ scanId: s.scanId, result: 'accepted' }))) as never; },
     fetchKeys: async () => [],
+    fetchSnapshot: async () => ({ keys: [], revokedTicketIds: [], generatedAt: NOW.toISOString() }),
   };
-  const engine = new ScanEngine({ api: fake, queue, ledger, eventId: 'e1', keys: () => ({ k1: key }), now: () => NOW });
-  return { engine, queue, ledger, api, calls, ticket };
+  const revoked = new Set<string>();
+  const engine = new ScanEngine({ api: fake, queue, ledger, eventId: 'e1', keys: () => ({ k1: key }), revoked: () => revoked, now: () => NOW });
+  return { engine, queue, ledger, api, calls, ticket, revoked };
 }
 
 describe('ScanEngine', () => {
@@ -76,6 +78,28 @@ describe('ScanEngine', () => {
     await expect(e.scan(await s.ticket('t1'), 'entry')).rejects.toMatchObject({ status: 401 });
     expect(await s.queue.count()).toBe(0);
   });
+  it('offline: refuses entry for a ticket on the revocation list, still queues it, and does not remember it as inside', async () => {
+    s.api.online = false;
+    s.revoked.add('t-revoked');
+    const r = await s.engine.scan(await s.ticket('t-revoked'), 'entry');
+    expect(r).toMatchObject({ result: 'revoked', source: 'local', queued: true });
+    expect((await s.queue.pending(10))[0]).toMatchObject({ localResult: 'revoked' });
+    expect(await s.ledger.get('t-revoked')).toBeUndefined();
+  });
+
+  it('offline: a ticket revoked after the person came in can still leave', async () => {
+    s.api.online = false;
+    expect(await s.engine.scan(await s.ticket('t-in'), 'entry')).toMatchObject({ result: 'accepted' });
+    s.revoked.add('t-in');
+    expect(await s.engine.scan(await s.ticket('t-in'), 'exit')).toMatchObject({ result: 'accepted' });
+  });
+
+  it('online: the server decides; the local revocation list is not consulted', async () => {
+    s.revoked.add('t-x');
+    s.api.serverResult = 'accepted';
+    expect(await s.engine.scan(await s.ticket('t-x'), 'entry')).toMatchObject({ result: 'accepted', source: 'server' });
+  });
+
   it('rejects non-ticket input without queueing it', async () => {
     expect(await s.engine.scan('hello', 'entry')).toEqual({ error: 'not_a_ticket' });
     expect(await s.queue.count()).toBe(0);
@@ -124,5 +148,5 @@ describe('ScanEngine', () => {
 
 async function fakeApi(status: number): Promise<ScannerApi> {
   const fail = async () => { throw new ScannerApiError(status, 'nope'); };
-  return { submitScan: fail, syncScans: fail, fetchKeys: fail };
+  return { submitScan: fail, syncScans: fail, fetchKeys: fail, fetchSnapshot: fail };
 }

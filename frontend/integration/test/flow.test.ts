@@ -121,8 +121,16 @@ describe('web + scanner clients against the real API', () => {
     expect(r).toMatchObject({ sent: 1, dropped: 0, offline: false });
     expect(await queue.count()).toBe(0);
   });
+  it('web: attendance CSV downloads as text with a header and the participant, and reflects earlier scans', async () => {
+    const csv = await web().attendanceCsv(ids.event!);
+    const [header, ...rows] = csv.split('\r\n').filter(Boolean);
+    expect(header).toBe('ticket_id,name,email,status,entered_at,exited_at,entry_gate_id');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(`${EMAIL},left,`); // the previous test synced an exit
+  });
   it('other organisers cannot read this event; clients surface the API error', async () => {
     const other = gateFlowApi(createApiClient({ baseUrl: base, getToken: () => mintToken({ sub: '11111111-1111-4111-8111-111111111111', groups: ['organizer'] }) }));
     await expect(other.listGates(ids.event!)).rejects.toMatchObject({ status: 403 });
+    await expect(other.attendanceCsv(ids.event!)).rejects.toMatchObject({ status: 403 });
   });
 });

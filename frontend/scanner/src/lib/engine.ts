@@ -9,6 +9,7 @@ import type { IdbLedger, QueuedScan, ScanQueue } from './queue';
 export type Result = (typeof SCAN_RESULTS)[number];
 export type ScanView = { scanId: string; result: Result; source: 'server' | 'local'; queued: boolean };
 export interface Disagreement { scanId: string; local: string; server: string }
+export interface SyncReport { sent: number; dropped: number; disagreements: Disagreement[]; offline: boolean }
 
 interface Ledger { get(tid: string): Promise<{ tid: string; state: 'inside' | 'left' } | undefined>; set(e: { tid: string; state: 'inside' | 'left' }): Promise<void> }
 export interface EngineDeps {
@@ -17,6 +18,8 @@ export interface EngineDeps {
   ledger: Ledger | IdbLedger;
   eventId: string;
   keys: () => Record<string, CryptoKey>;
+  /** Ticket ids revoked as of the last offline-data refresh. Entry is refused locally for these; the server re-checks on sync. */
+  revoked?: () => ReadonlySet<string>;
   now?: () => Date;
   newId?: () => string;
 }
@@ -56,6 +59,7 @@ export class ScanEngine {
   private async decideLocally(token: string, direction: 'entry' | 'exit'): Promise<Result> {
     const v = await verifyLocally(token, { keys: this.d.keys(), eventId: this.d.eventId, nowSeconds: Math.floor(this.now().getTime() / 1000) });
     if (v.result !== 'accepted') return v.result;
+    if (direction === 'entry' && this.d.revoked?.().has(v.payload.tid)) return 'revoked'; // leaving stays allowed so the headcount stays true
     const known = await this.d.ledger.get(v.payload.tid);
     if (direction === 'entry' && known) return 'duplicate';
     if (direction === 'exit' && known?.state !== 'inside') return 'not_admitted';
@@ -69,8 +73,14 @@ export class ScanEngine {
     if (v.result === 'accepted') await this.d.ledger.set({ tid: v.payload.tid, state: direction === 'entry' ? 'inside' : 'left' });
   }
 
-  /** Uploads queued scans. Returns where the server disagreed with the device (e.g. double entry via another gate). */
-  async sync(): Promise<{ sent: number; dropped: number; disagreements: Disagreement[]; offline: boolean }> {
+  private inflight?: Promise<SyncReport>;
+
+  /** Uploads queued scans. Returns where the server disagreed with the device (e.g. double entry via another gate). Overlapping calls share one upload. */
+  sync(): Promise<SyncReport> {
+    return (this.inflight ??= this.uploadQueued().finally(() => { this.inflight = undefined; }));
+  }
+
+  private async uploadQueued(): Promise<SyncReport> {
     const batch = await this.d.queue.pending(BATCH);
     const wire = (q: QueuedScan) => ({ scanId: q.scanId, qrToken: q.qrToken, direction: q.direction, method: q.method, scannedAt: q.scannedAt, localResult: parseResult(q.localResult) });
     const valid = batch.filter((q) => gates.ScanSubmission.safeParse(wire(q)).success);

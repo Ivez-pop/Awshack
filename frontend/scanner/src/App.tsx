@@ -12,6 +12,7 @@ import { IdbLedger, IdbMeta, IdbScanQueue } from './lib/queue';
 const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:3000';
 interface Device { deviceId: string; deviceToken: string; gateId: string; eventId: string }
 interface Keys { kid: string; publicKey: string }
+interface Offline { keys: Keys[]; revoked: string[]; refreshedAt: string | null }
 
 const LABEL: Record<string, string> = {
   accepted: 'ADMIT', duplicate: 'ALREADY USED', expired: 'EXPIRED', wrong_event: 'WRONG EVENT', invalid_signature: 'INVALID TICKET',
@@ -19,12 +20,12 @@ const LABEL: Record<string, string> = {
 };
 
 function useScanner() {
-  const [ready, setReady] = useState<null | { meta: IdbMeta; queue: IdbScanQueue; ledger: IdbLedger; device: Device | null; keys: Keys[] }>(null);
+  const [ready, setReady] = useState<null | { meta: IdbMeta; queue: IdbScanQueue; ledger: IdbLedger; device: Device | null; keys: Keys[]; revoked: string[]; refreshedAt: string | null }>(null);
   useEffect(() => {
     void (async () => {
       const db = await openScannerDb();
       const meta = new IdbMeta(db);
-      setReady({ meta, queue: new IdbScanQueue(db), ledger: new IdbLedger(db), device: (await meta.get<Device>('device')) ?? null, keys: (await meta.get<Keys[]>('keys')) ?? [] });
+      setReady({ meta, queue: new IdbScanQueue(db), ledger: new IdbLedger(db), device: (await meta.get<Device>('device')) ?? null, keys: (await meta.get<Keys[]>('keys')) ?? [], revoked: (await meta.get<string[]>('revoked')) ?? [], refreshedAt: (await meta.get<string>('refreshedAt')) ?? null });
     })();
   }, []);
   return ready;
@@ -59,6 +60,8 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
   const [notes, setNotes] = useState<string[]>([]);
   const [camError, setCamError] = useState<string | null>(null);
   const [keys, setKeys] = useState<Keys[]>(ctx.keys);
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(ctx.refreshedAt);
+  const revoked = useRef<ReadonlySet<string>>(new Set(ctx.revoked));
   const video = useRef<HTMLVideoElement>(null);
   const repeat = useRef(createRepeatFilter());
   const dirRef = useRef(direction);
@@ -69,14 +72,19 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
   useEffect(() => { void importKeys(keys).then((k) => { cryptoKeys.current = k; }); }, [keys]);
   const engine = useMemo(() => {
     const api = createScannerApi(apiBase, () => device.deviceToken);
-    return { api, e: new ScanEngine({ api, queue: ctx.queue, ledger: ctx.ledger, eventId: device.eventId, keys: () => cryptoKeys.current }) };
+    return { api, e: new ScanEngine({ api, queue: ctx.queue, ledger: ctx.ledger, eventId: device.eventId, keys: () => cryptoKeys.current, revoked: () => revoked.current }) };
   }, [device, ctx]);
 
   const refresh = useCallback(async () => setPending(await ctx.queue.count()), [ctx.queue]);
   const sync = useCallback(async () => {
     try {
-      const fresh = await engine.api.fetchKeys(device.eventId).catch(() => null);
-      if (fresh) { await ctx.meta.set('keys', fresh); setKeys((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh)); }
+      const snap = await engine.api.fetchSnapshot(device.eventId).catch(() => null);
+      if (snap) {
+        await Promise.all([ctx.meta.set('keys', snap.keys), ctx.meta.set('revoked', snap.revokedTicketIds), ctx.meta.set('refreshedAt', snap.generatedAt)]);
+        revoked.current = new Set(snap.revokedTicketIds);
+        setKeys((prev) => (JSON.stringify(prev) === JSON.stringify(snap.keys) ? prev : snap.keys));
+        setRefreshedAt(snap.generatedAt);
+      }
       const r = await engine.e.sync();
       setOnline(!r.offline);
       if (r.disagreements.length) setNotes((n) => [...r.disagreements.map((d: Disagreement) => `Scan ${d.scanId.slice(0, 8)}: device said ${d.local}, server says ${d.server}`), ...n].slice(0, 20));
@@ -115,7 +123,7 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
   return (
     <div>
       <h1>Gate scanner</h1>
-      <p role="status">{online ? 'Online' : 'Offline: scans are saved on this device'} · {pending} waiting to sync · {keys.length ? 'keys loaded' : 'no verification keys yet (go online once)'}</p>
+      <p role="status">{online ? 'Online' : 'Offline: scans are saved on this device'} · {pending} waiting to sync · {keys.length ? 'keys loaded' : 'no verification keys yet (go online once)'} · {refreshedAt ? `revocation list from ${new Date(refreshedAt).toLocaleTimeString()}` : 'no revocation list yet'}</p>
       <div style={{ display: 'flex', gap: '.5rem' }}>
         <Button variant={direction === 'entry' ? 'primary' : 'ghost'} onClick={() => setDirection('entry')}>Entry</Button>
         <Button variant={direction === 'exit' ? 'primary' : 'ghost'} onClick={() => setDirection('exit')}>Exit</Button>

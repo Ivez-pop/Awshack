@@ -229,6 +229,22 @@ describe.skipIf(!DDB_LOCAL_DIR)('gate flow on DynamoDB', () => {
     expect((await call('GET', `/v1/events/${eventId}/headcount`, alice)).body.data.inside).toBe(before);
   });
 
+  it('offline conflicts: a repeat the device already flagged opens none; a disagreement opens exactly one, with a stable id', async () => {
+    await call('POST', `/v1/events/${eventId}/participants/import`, alice, { csv: 'email,name\njo@example.edu,Jo', dryRun: false });
+    const jo = tok('jo@example.edu');
+    const first = scan(jo, { method: 'qr_offline', scannedAt: '2026-03-14T08:00:00Z', localResult: 'accepted' });
+    const knewIt = scan(jo, { method: 'qr_offline', scannedAt: '2026-03-14T08:05:00Z', localResult: 'duplicate' });
+    const surprise = scan(jo, { method: 'qr_offline', scannedAt: '2026-03-14T08:06:00Z', localResult: 'accepted' });
+    const batch = { scans: [first, knewIt, surprise] };
+    const r = await call('POST', '/v1/scans/sync', deviceToken3, batch);
+    const o = Object.fromEntries(r.body.data.outcomes.map((x: { scanId: string }) => [x.scanId, x]));
+    expect(o[first.scanId].result).toBe('accepted');
+    expect(o[knewIt.scanId]).toMatchObject({ result: 'duplicate', duplicateOfScanId: first.scanId });
+    expect(o[knewIt.scanId].conflictId).toBeUndefined();
+    expect(o[surprise.scanId]).toMatchObject({ result: 'duplicate', conflictId: surprise.scanId });
+    expect((await call('POST', '/v1/scans/sync', deviceToken3, batch)).body.data.outcomes).toEqual(r.body.data.outcomes); // replay
+  });
+
   it('offline: expiry is judged at scan time but a future-dated device clock cannot extend it', async () => {
     await call('POST', `/v1/events/${eventId}/participants/import`, alice, { csv: 'email,name\nhal@example.edu,Hal\nivy@example.edu,Ivy', dryRun: false });
     clock = new Date('2026-05-01T00:00:00Z'); // tickets expired on 2026-04-13 at server time
@@ -256,6 +272,6 @@ describe.skipIf(!DDB_LOCAL_DIR)('gate flow on DynamoDB', () => {
   it('every other module still answers 501', async () => {
     expect((await call('POST', `/v1/events/${eventId}/publish`, alice)).status).toBe(501);
     expect((await call('POST', '/v1/auth/login', null, { email: 'a@example.edu', password: 'x' })).status).toBe(501);
-    expect((await call('GET', `/v1/events/${eventId}/scan-audit-log`, alice)).status).toBe(501);
+    expect((await call('POST', `/v1/events/${eventId}/certificates`, alice, {})).status).toBe(501);
   });
 });

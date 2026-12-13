@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { GateFlowStore, sha256Hex } from '../../../src/shared/aws/store';
-import type { DeviceItem, EventItem, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
+import { GateFlowStore, conflictKindFor, sha256Hex } from '../../../src/shared/aws/store';
+import type { ConflictItem, DeviceItem, EventItem, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
 
 /**
  * In-memory stand-in for GateFlowStore (same public methods and results as the DynamoDB version) so the real Fastify app can run
@@ -15,6 +15,7 @@ export class MemoryGateFlowStore {
   private devices = new Map<string, DeviceItem>();
   private tokens = new Map<string, { deviceId: string; eventId: string; gateId: string; status: string }>();
   private scans = new Map<string, ScanRecord>();
+  private conflicts = new Map<string, ConflictItem>();
 
   async createEvent(e: Omit<EventItem, 'eventId' | 'createdAt' | 'status' | 'version'>) {
     const item: EventItem = { ...e, eventId: randomUUID(), createdAt: new Date().toISOString(), status: 'draft', version: 1 };
@@ -40,6 +41,14 @@ export class MemoryGateFlowStore {
     this.tickets.set(t.ticketId, t);
     return t;
   }
+  async getTicketEventId(ticketId: string) { return this.tickets.get(ticketId)?.eventId ?? null; }
+  async revokeTicket(eventId: string, ticketId: string, r: { reason: string; by: string; at: string }) {
+    const t = this.tickets.get(ticketId);
+    if (!t || t.eventId !== eventId) return null;
+    if (t.revoked) return { ticket: t, changed: false };
+    Object.assign(t, { revoked: true, revokedAt: r.at, revokedReason: r.reason, revokedBy: r.by });
+    return { ticket: t, changed: true };
+  }
   async getTicket(eventId: string, ticketId: string) { const t = this.tickets.get(ticketId); return t && t.eventId === eventId ? t : null; }
   async listTickets(eventId: string) { return [...this.tickets.values()].filter((t) => t.eventId === eventId); }
   async setEmailStatus(eventId: string, ticketId: string, status: 'sent' | 'failed') { const t = await this.getTicket(eventId, ticketId); if (t) t.emailStatus = status; }
@@ -60,7 +69,24 @@ export class MemoryGateFlowStore {
   async findDeviceByTokenHash(h: string) { return this.tokens.get(h) ?? null; }
 
   async getScan(eventId: string, scanId: string) { const s = this.scans.get(scanId); return s && s.eventId === eventId ? s : null; }
-  async recordRejected(rec: ScanRecord) { if (!this.scans.has(rec.scanId)) this.scans.set(rec.scanId, rec); return this.scans.get(rec.scanId)!; }
+  async recordRejected(rec: ScanRecord) {
+    const kind = conflictKindFor(rec);
+    if (kind && !this.conflicts.has(rec.scanId)) {
+      this.conflicts.set(rec.scanId, { id: rec.scanId, eventId: rec.eventId, ticketId: rec.ticketId, kind, status: 'open', scanIds: [rec.duplicateOfScanId, rec.scanId].filter((x): x is string => !!x), detectedAt: new Date().toISOString() });
+    }
+    if (!this.scans.has(rec.scanId)) this.scans.set(rec.scanId, kind ? { ...rec, conflictId: rec.scanId } : rec);
+    return this.scans.get(rec.scanId)!;
+  }
+  async listConflicts(eventId: string) { return [...this.conflicts.values()].filter((c) => c.eventId === eventId); }
+  async getConflictEventId(id: string) { return this.conflicts.get(id)?.eventId ?? null; }
+  async resolveConflict(eventId: string, id: string, r: { resolution: 'resolved' | 'dismissed'; note?: string; by: string; at: string }) {
+    const c = this.conflicts.get(id);
+    if (!c || c.eventId !== eventId) return null;
+    if (c.status !== 'open') return { conflict: c, changed: false };
+    Object.assign(c, { status: r.resolution, resolvedAt: r.at, resolvedBy: r.by, note: r.note });
+    return { conflict: c, changed: true };
+  }
+  async listScans(eventId: string) { return [...this.scans.values()].filter((x) => x.eventId === eventId); }
   async admit(rec: Omit<ScanRecord, 'result' | 'receivedAt'> & { ticketId: string }) {
     const existing = await this.getScan(rec.eventId, rec.scanId);
     if (existing) return existing;
@@ -69,7 +95,10 @@ export class MemoryGateFlowStore {
     if (!ticket) return this.recordRejected({ ...rec, result: 'unknown_ticket', receivedAt });
     const entry = rec.direction === 'entry';
     if (entry) {
-      if (ticket.state !== 'issued') return this.recordRejected({ ...rec, result: 'duplicate', receivedAt, duplicateOfScanId: ticket.entryScanId });
+      if (ticket.revoked) return this.recordRejected({ ...rec, result: 'revoked', receivedAt });
+      if (ticket.state !== 'issued') {
+        return this.recordRejected({ ...rec, result: 'duplicate', receivedAt, duplicateOfScanId: ticket.entryScanId });
+      }
       const g = this.gates.get(rec.gateId);
       if (!g || g.status !== 'open' || (g.capacity != null && g.inside >= g.capacity)) return this.recordRejected({ ...rec, result: 'gate_full', receivedAt });
       Object.assign(ticket, { state: 'inside', enteredAt: rec.scannedAt, entryGateId: rec.gateId, entryScanId: rec.scanId });
