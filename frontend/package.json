@@ -1,36 +1,26 @@
 {
-  "name": "campus-events-frontend",
+  "name": "awshack-frontend",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
-  "engines": {
-    "node": ">=22"
-  },
-  "workspaces": [
-    "web",
-    "scanner",
-    "ui",
-    "integration"
-  ],
   "scripts": {
-    "typecheck": "tsc -p web && tsc -p scanner && tsc -p integration",
-    "test": "npm run test -w web -w scanner -w integration",
-    "build": "npm run build -w web -w scanner",
-    "dev:web": "npm run dev -w web",
-    "dev:scanner": "npm run dev -w scanner"
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.3",
-    "@types/node": "^22.20.8",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "fake-indexeddb": "^6.2.9",
-    "jsdom": "^31.3.0",
-    "qrcode": "^1.5.4",
-    "@types/qrcode": "^1.5.6",
-    "typescript": "^5.9.3",
-    "vite": "^8.4.2",
-    "vitest": "^4.1.10"
+    "@types/dompurify": "^3.0.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
   }
 }
