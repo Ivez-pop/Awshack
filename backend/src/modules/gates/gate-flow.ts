@@ -78,7 +78,9 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
         await d.mailer.sendTicket({ to: p.email, ticketId: ticket.ticketId, eventTitle: event.title, qrToken, recipientName: p.name });
         await store.setEmailStatus(event.eventId, ticket.ticketId, 'sent');
         sent++;
-      } catch {
+      } catch (err) {
+        const e = err as { name?: string; message?: string };
+        console.error(JSON.stringify({ msg: 'ticket email failed', ticketId: ticket.ticketId, errorName: e.name, errorMessage: e.message }));
         await store.setEmailStatus(event.eventId, ticket.ticketId, 'failed').catch(() => undefined);
         failed++;
         errors.push({ row: p.row, message: 'ticket issued but email could not be sent' });

@@ -190,7 +190,7 @@ Resources:
               Resource: !GetAtt TicketSigningKey.Arn
             - Sid: SendFromTheVerifiedSenderOnly
               Effect: Allow
-              Action: 'ses:SendEmail'
+              Action: ['ses:SendEmail', 'ses:SendRawEmail']
               Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SesFromAddress}'
               Condition: { StringEquals: { 'ses:FromAddress': !Ref SesFromAddress } }
             - Sid: UploadsPrefixOnly
