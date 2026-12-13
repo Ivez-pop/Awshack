@@ -534,19 +534,9 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented"
       }
     },
     "/v1/gates/{gateId}/ticket-types": {
@@ -725,19 +715,9 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented"
       }
     },
     "/v1/gates/{gateId}/volunteers/{userId}": {
@@ -903,19 +883,9 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented"
       },
       "delete": {
         "operationId": "gates.unassignVolunteer",
@@ -1079,19 +1049,9 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented"
       }
     },
     "/v1/gates/{gateId}/device-enrollment-codes": {
@@ -2018,7 +1978,7 @@
           "06 Smart Gate Management & Attendance"
         ],
         "summary": "Manual fallback when a QR cannot be scanned (reason required, audited)",
-        "description": "Authorization: roles: volunteer, organizer.\n\nOwnership: caller must manage gate `{gateId}` (admins exempt where listed).",
+        "description": "Authorization: roles: volunteer, organizer.\n\nOwnership: caller must manage gate_ops `{gateId}` (admins exempt where listed).",
         "security": [
           {
             "userBearer": []
@@ -2186,8 +2146,8 @@
         "tags": [
           "06 Smart Gate Management & Attendance"
         ],
-        "summary": "Live headcount",
-        "description": "Authorization: roles: organizer, volunteer, faculty, admin.\n\nOwnership: caller must manage event `{eventId}` (admins exempt where listed).",
+        "summary": "Live headcount (assigned volunteers see only their own gates)",
+        "description": "Authorization: roles: organizer, volunteer, faculty, admin.\n\nOwnership: caller must manage event_ops `{eventId}` (admins exempt where listed).",
         "security": [
           {
             "userBearer": []
@@ -3149,9 +3109,97 @@
                 }
               }
             }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/v1/certificates/verify/{code}": {
+      "get": {
+        "operationId": "gates.verifyCertificate",
+        "tags": [
+          "06 Smart Gate Management & Attendance"
+        ],
+        "summary": "Public certificate check: event, holder name and issue date only",
+        "description": "Authorization: public.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "valid": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "eventTitle": {
+                          "type": "string"
+                        },
+                        "holderName": {
+                          "type": "string"
+                        },
+                        "issuedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": [
+                        "valid",
+                        "eventTitle",
+                        "holderName",
+                        "issuedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
           },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
+          "400": {
+            "description": "VALIDATION_FAILED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL",
             "content": {
               "application/json": {
                 "schema": {
@@ -3161,7 +3209,11 @@
             }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented",
+        "x-rate-limit": {
+          "max": 30,
+          "windowSeconds": 60
+        }
       }
     },
     "/v1/certificates/mine": {
@@ -3228,6 +3280,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "eventTitle": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -3278,19 +3333,9 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED: specified, not implemented yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
-        "x-implementation-status": "specified"
+        "x-implementation-status": "implemented"
       }
     }
   },

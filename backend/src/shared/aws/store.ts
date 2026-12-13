@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { CONFLICT_KINDS, CONFLICT_STATUSES, SCAN_RESULTS } from '../types';
 
 /**
@@ -9,6 +9,8 @@ import type { CONFLICT_KINDS, CONFLICT_STATUSES, SCAN_RESULTS } from '../types';
  *  EVENT#<e>  META              event (ownerSub = Cognito sub of the creator)
  *  EVENT#<e>  GATE#<g>          gate + live counters (inside, entries)
  *  GATE#<g>   META              pointer gate -> event (lets ownership resolve a gate id alone)
+ *  EVENT#<e>  VOL#<g>#<u>         volunteer <u> (Cognito sub) assigned to gate <g>
+ *  EVENT#<e>  CERT#<t>          attendance certificate for ticket <t>; copies at CERTCODE#<code> META (public lookup) and USER#<u> CERT#<e> ("my certificates")
  *  EVENT#<e>  TICKET#<t>        participant + ticket + attendance state (issued | inside | left)
  *  EVENT#<e>  EMAIL#<sha256>    uniqueness marker: one ticket per email per event
  *  EVENT#<e>  SCAN#<scanId>     every scan attempt, keyed by the client-generated id (idempotency key)
@@ -27,7 +29,10 @@ export interface EventItem {
   /** Confirmed registrations (seats taken) and waitlist joins. Written only by RegistrationStore, inside its transactions. */
   registered?: number; waitJoins?: number;
 }
-export interface GateItem { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed'; inside: number; entries: number }
+/** `ticketTypeIds` absent or empty = the gate admits every ticket type. */
+export interface GateItem { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed'; inside: number; entries: number; ticketTypeIds?: string[] }
+/** Public-safe by construction: no email, no ticket id beyond the holder's own record. */
+export interface CertificateItem { certId: string; eventId: string; ticketId: string; userId: string; holderName: string; eventTitle: string; verificationCode: string; issuedAt: string }
 export interface TicketItem {
   ticketId: string; eventId: string; email: string; name: string; state: 'issued' | 'inside' | 'left';
   expiresAt: string; emailStatus: 'pending' | 'sent' | 'failed'; enteredAt?: string; exitedAt?: string; entryGateId?: string; entryScanId?: string;
@@ -58,7 +63,7 @@ export function conflictKindFor(rec: ScanRecord): ConflictKind | null {
   if (rec.method !== 'qr_offline') return null;
   if (rec.result === 'duplicate') return rec.localResult === 'duplicate' ? null : 'offline_double_entry';
   if (rec.localResult !== 'accepted') return null;
-  return ({ gate_full: 'headcount_mismatch', revoked: 'revoked_ticket', expired: 'expired_ticket' } as Partial<Record<ScanResult, ConflictKind>>)[rec.result] ?? null;
+  return ({ wrong_gate: 'wrong_gate', gate_full: 'headcount_mismatch', revoked: 'revoked_ticket', expired: 'expired_ticket' } as Partial<Record<ScanResult, ConflictKind>>)[rec.result] ?? null;
 }
 
 export const sha256Hex = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -122,6 +127,70 @@ export class GateFlowStore {
   listGates(eventId: string) { return this.queryPrefix<GateItem>(ev(eventId), 'GATE#'); }
   async getGateEventId(gateId: string): Promise<string | null> { return (await this.get<{ eventId: string }>(`GATE#${gateId}`, 'META'))?.eventId ?? null; }
   getGate(eventId: string, gateId: string) { return this.get<GateItem>(ev(eventId), `GATE#${gateId}`); }
+  /**
+   * Name, capacity and status. A capacity below the people currently inside is refused ('below_inside'), because the admit condition
+   * `inside < capacity` would otherwise silently stop admitting while the headcount stays over the limit. Null if the gate does not exist.
+   */
+  async updateGate(eventId: string, gateId: string, p: { name?: string; capacity?: number; status?: 'open' | 'closed' }): Promise<GateItem | 'below_inside' | null> {
+    const sets: string[] = [], names: Record<string, string> = {}, values: Record<string, unknown> = {};
+    if (p.name !== undefined) { sets.push('#n = :n'); names['#n'] = 'name'; values[':n'] = p.name; }
+    if (p.capacity !== undefined) { sets.push('#c = :c'); names['#c'] = 'capacity'; values[':c'] = p.capacity; }
+    if (p.status !== undefined) { sets.push('#s = :s'); names['#s'] = 'status'; values[':s'] = p.status; }
+    if (!sets.length) return this.getGate(eventId, gateId);
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: `GATE#${gateId}` }, ReturnValues: 'ALL_NEW',
+        ConditionExpression: p.capacity !== undefined ? 'attribute_exists(PK) AND inside <= :c' : 'attribute_exists(PK)',
+        UpdateExpression: `SET ${sets.join(', ')}`, ExpressionAttributeNames: names, ExpressionAttributeValues: values,
+      }));
+      return out.Attributes as GateItem;
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      return (await this.getGate(eventId, gateId)) ? 'below_inside' : null;
+    }
+  }
+  /** Replaces the allocation. An empty list lifts the restriction. Null if the gate does not exist. */
+  async setGateTicketTypes(eventId: string, gateId: string, ids: string[]): Promise<GateItem | null> {
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: `GATE#${gateId}` }, ReturnValues: 'ALL_NEW', ConditionExpression: 'attribute_exists(PK)',
+        UpdateExpression: 'SET ticketTypeIds = :ids', ExpressionAttributeValues: { ':ids': [...new Set(ids)] },
+      }));
+      return out.Attributes as GateItem;
+    } catch (e) {
+      if (isCondFail(e)) return null;
+      throw e;
+    }
+  }
+
+  // ---- volunteers: one item per (gate, user), so assigning and removing are single idempotent writes
+  async assignVolunteer(eventId: string, gateId: string, userId: string, by: string, at: string) {
+    await this.db.send(new PutCommand({ TableName: this.table, Item: { PK: ev(eventId), SK: `VOL#${gateId}#${userId}`, gateId, userId, assignedBy: by, assignedAt: at } }));
+  }
+  async unassignVolunteer(eventId: string, gateId: string, userId: string) {
+    await this.db.send(new DeleteCommand({ TableName: this.table, Key: { PK: ev(eventId), SK: `VOL#${gateId}#${userId}` } }));
+  }
+  listVolunteers(eventId: string) { return this.queryPrefix<{ gateId: string; userId: string }>(ev(eventId), 'VOL#'); }
+  async isVolunteerAssigned(eventId: string, gateId: string, userId: string) { return !!(await this.get(ev(eventId), `VOL#${gateId}#${userId}`)); }
+
+  // ---- certificates
+  /** Once per ticket. Returns false when the ticket already has one (re-issuing never changes a code that was already handed out). */
+  async issueCertificate(c: CertificateItem): Promise<boolean> {
+    const TableName = this.table;
+    try {
+      await this.db.send(new TransactWriteCommand({ TransactItems: [
+        { Put: { TableName, Item: { PK: ev(c.eventId), SK: `CERT#${c.ticketId}`, ...c }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName, Item: { PK: `CERTCODE#${c.verificationCode}`, SK: 'META', ...c }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName, Item: { PK: `USER#${c.userId}`, SK: `CERT#${c.eventId}`, ...c } } },
+      ] }));
+      return true;
+    } catch (e) {
+      if (e instanceof TransactionCanceledException && e.CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed') return false;
+      throw e;
+    }
+  }
+  getCertificateByCode(code: string) { return this.get<CertificateItem>(`CERTCODE#${code}`, 'META'); }
+  listUserCertificates(userId: string) { return this.queryPrefix<CertificateItem>(`USER#${userId}`, 'CERT#'); }
 
   // ---- participants and tickets
   /** Creates the ticket only if this email has none for the event. Returns null for a duplicate. */

@@ -20,6 +20,8 @@ export interface EngineDeps {
   keys: () => Record<string, CryptoKey>;
   /** Ticket ids revoked as of the last offline-data refresh. Entry is refused locally for these; the server re-checks on sync. */
   revoked?: () => ReadonlySet<string>;
+  /** Ticket types this gate admits as of the last refresh; empty or absent = all. Entry of another type is refused locally as wrong_gate. */
+  allowedTypes?: () => readonly string[];
   now?: () => Date;
   newId?: () => string;
 }
@@ -56,9 +58,13 @@ export class ScanEngine {
     return { scanId: base.scanId, result: local, source: 'local', queued: true };
   }
 
+  /** Leaving is never refused for expiry (the server does the same), so an exit checks the token as of time 0. */
+  private nowSecondsFor(direction: 'entry' | 'exit') { return direction === 'exit' ? 0 : Math.floor(this.now().getTime() / 1000); }
+
   private async decideLocally(token: string, direction: 'entry' | 'exit'): Promise<Result> {
-    const v = await verifyLocally(token, { keys: this.d.keys(), eventId: this.d.eventId, nowSeconds: Math.floor(this.now().getTime() / 1000) });
+    const v = await verifyLocally(token, { keys: this.d.keys(), eventId: this.d.eventId, nowSeconds: this.nowSecondsFor(direction) });
     if (v.result !== 'accepted') return v.result;
+    if (direction === 'entry' && !gates.gateAllowsTicketType(this.d.allowedTypes?.(), v.payload.tt)) return 'wrong_gate';
     if (direction === 'entry' && this.d.revoked?.().has(v.payload.tid)) return 'revoked'; // leaving stays allowed so the headcount stays true
     const known = await this.d.ledger.get(v.payload.tid);
     if (direction === 'entry' && known) return 'duplicate';
@@ -69,7 +75,7 @@ export class ScanEngine {
 
   /** Keeps the local ledger in step with what the server admitted, so later offline duplicates are caught. */
   private async remember(token: string, direction: 'entry' | 'exit') {
-    const v = await verifyLocally(token, { keys: this.d.keys(), eventId: this.d.eventId, nowSeconds: Math.floor(this.now().getTime() / 1000) });
+    const v = await verifyLocally(token, { keys: this.d.keys(), eventId: this.d.eventId, nowSeconds: this.nowSecondsFor(direction) });
     if (v.result === 'accepted') await this.d.ledger.set({ tid: v.payload.tid, state: direction === 'entry' ? 'inside' : 'left' });
   }
 

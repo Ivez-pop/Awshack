@@ -4,6 +4,8 @@ import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation'
 
 /** This deployment has one implicit ticket type; omit the field (or send GENERAL_TICKET_TYPE_ID). */
 export const GENERAL_TICKET_TYPE_ID = '00000000-0000-4000-8000-000000000000';
+/** QR tokens issued before ticket types existed carry tt 'general'; that is the one implicit type. */
+export const ticketTypeIdOf = (tt: string) => (tt === 'general' ? GENERAL_TICKET_TYPE_ID : tt);
 export const RegisterForEventBody = z.object({ ticketTypeId: IdSchema.optional() });
 export const RegistrationSchema = z.object({
   id: IdSchema, eventId: IdSchema, ticketTypeId: IdSchema,
