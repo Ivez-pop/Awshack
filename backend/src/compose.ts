@@ -13,6 +13,8 @@ import { createGateFlowHandlers } from './modules/gates/gate-flow';
 import { createRegistrationHandlers } from './modules/ticketing/registration-flow';
 import { RegistrationStore } from './shared/aws/registrations';
 import { CognitoUserDirectory } from './shared/aws/user-directory';
+import { AdminStore } from './shared/aws/admin';
+import { createAdminHandlers } from './modules/administration/admin-flow';
 
 /**
  * Composition root: builds adapters from configuration. Without the AWS settings it returns nothing, so the app keeps
@@ -24,17 +26,20 @@ export function compose(config: Config): Pick<AppDeps, 'auth' | 'ownership' | 'r
   const db = DynamoDBDocumentClient.from(new DynamoDBClient({ region: config.AWS_REGION }), { marshallOptions: { removeUndefinedValues: true } });
   const store = new GateFlowStore(db, table);
   const signer = new KmsTicketSigner(new KMSClient({ region: config.AWS_REGION }), kmsKey);
+  const admin = new AdminStore(db, table);
+  const users = new CognitoUserDirectory(new CognitoIdentityProviderClient({ region: config.AWS_REGION }), pool);
   const mailer = new SesTicketMailer(new SESv2Client({ region: config.AWS_REGION }), from);
   return {
-    auth: createCognitoAuth({ userPoolId: pool, clientId: client, store }),
+    auth: createCognitoAuth({ userPoolId: pool, clientId: client, store, suspensions: admin }),
     ownership: createOwnershipResolver(store),
     handlers: {
       ...createGateFlowHandlers({ store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS }),
       ...createRegistrationHandlers({
         store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS,
         registrations: new RegistrationStore(db, table),
-        users: new CognitoUserDirectory(new CognitoIdentityProviderClient({ region: config.AWS_REGION }), pool),
+        users,
       }),
+      ...createAdminHandlers({ admin, store, users }),
     },
   };
 }

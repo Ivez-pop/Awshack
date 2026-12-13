@@ -18,9 +18,10 @@ const bearer = (req: AuthRequest): string | null => {
  * Principal comes only from verified credentials:
  *  - `dev_…` tokens: looked up (hashed) in the device table; event and gate come from that record.
  *  - otherwise a Cognito ACCESS token: signature, issuer, expiry, client id and token_use are verified;
+ *    a suspended user (suspension record in the table) is refused even with a valid token.
  *    userId = `sub`, roles = `cognito:groups` filtered to known roles. Nothing is read from request bodies or custom headers.
  */
-export function createCognitoAuth(opts: { userPoolId: string; clientId: string; store: GateFlowStore; verifier?: Pick<ReturnType<typeof CognitoJwtVerifier.create>, 'verify'> }): AuthProvider {
+export function createCognitoAuth(opts: { userPoolId: string; clientId: string; store: GateFlowStore; verifier?: Pick<ReturnType<typeof CognitoJwtVerifier.create>, 'verify'>; suspensions?: { isSuspended(userId: string, nowIso: string): Promise<boolean> } }): AuthProvider {
   const verifier = opts.verifier ?? CognitoJwtVerifier.create({ userPoolId: opts.userPoolId, tokenUse: 'access', clientId: opts.clientId });
   return {
     async authenticate(req): Promise<Principal | null> {
@@ -32,6 +33,7 @@ export function createCognitoAuth(opts: { userPoolId: string; clientId: string; 
       }
       try {
         const claims = await verifier.verify(token);
+        if (await opts.suspensions?.isSuspended(claims.sub, new Date().toISOString())) return null; // checked per request: a still-valid token stops working at once; a store error also lands in the catch (fail closed)
         const groups = (claims['cognito:groups'] as string[] | undefined) ?? [];
         const roles = groups.filter((g): g is Role => (ROLES as readonly string[]).includes(g));
         return { kind: 'user', userId: claims.sub, roles };

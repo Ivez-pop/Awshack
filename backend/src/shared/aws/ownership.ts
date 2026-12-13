@@ -10,6 +10,7 @@ export function createOwnershipResolver(store: GateFlowStore): OwnershipResolver
   return {
     async canManage(principal: Principal, resource: string, id: string) {
       if (principal.kind !== 'user') return false;
+      if (resource === 'organizer') return id === principal.userId; // an organizer is its owner's Cognito sub in this deployment
       let eventId: string | null;
       if (resource === 'event') eventId = id;
       else if (resource === 'gate') eventId = await store.getGateEventId(id);
