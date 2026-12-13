@@ -1,0 +1,13 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "PosterBucketObjects", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": "arn:aws:s3:::${POSTER_BUCKET}/uploads/*" },
+    { "Sid": "ExportsBucketObjects", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": "arn:aws:s3:::${EXPORTS_BUCKET}/exports/*" },
+    { "Sid": "ReadOwnSecrets", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "${DATABASE_SECRET_ARN}" },
+    { "Sid": "SendFromVerifiedIdentityOnly", "Effect": "Allow", "Action": "ses:SendEmail", "Resource": "${SES_IDENTITY_ARN}" },
+    { "Sid": "InvokeConfiguredModelsOnly", "Effect": "Allow", "Action": "bedrock:InvokeModel", "Resource": ["${BEDROCK_EXTRACTION_MODEL_ARN}", "${BEDROCK_ASSISTANT_MODEL_ARN}", "${BEDROCK_EMBEDDING_MODEL_ARN}"] },
+    { "Sid": "Ocr", "Effect": "Allow", "Action": ["textract:DetectDocumentText", "textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"], "Resource": "*" },
+    { "Sid": "PublishDomainEvents", "Effect": "Allow", "Action": "events:PutEvents", "Resource": "${EVENT_BUS_ARN}" }
+  ],
+  "_note": "Illustrative template. Cognito and KMS permissions are granted through their own policies. Review every statement before use."
+}

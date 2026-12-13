@@ -1,0 +1,13 @@
+# Local development database only. Trust auth: do not expose this port beyond localhost.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: campus_events
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

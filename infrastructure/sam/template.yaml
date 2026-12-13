@@ -1,0 +1,206 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Campus Events Platform - serverless gate flow (Lambda + HTTP API + DynamoDB + Cognito + KMS Ed25519 + SES + S3). Not deployed.
+
+Parameters:
+  PlatformName:
+    Type: String
+    Default: Campus Events Platform
+  CollegeEmailDomains:
+    Type: String
+    Description: Comma-separated domains accepted as college email addresses.
+  CorsOrigins:
+    Type: CommaDelimitedList
+    Description: Browser origins allowed to call the API (the web app and scanner URLs).
+  SesFromAddress:
+    Type: String
+    Description: Sender address. Becomes an SES identity that must be verified (and SES moved out of the sandbox to mail arbitrary recipients).
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+
+Resources:
+  # ---------------------------------------------------------------- data
+  GateFlowTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+      DeletionProtectionEnabled: true
+
+  PosterBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: abort-incomplete-uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } }
+  PosterBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PosterBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt PosterBucket.Arn, !Sub '${PosterBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  # ---------------------------------------------------------------- identity
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-users'
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      # Self sign-up is disabled: accounts are created by an administrator. Restricting self sign-up to college domains
+      # needs a pre-sign-up Lambda trigger, which is not part of this template.
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      Policies:
+        PasswordPolicy: { MinimumLength: 12, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: false }
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }]
+      DeletionProtection: ACTIVE
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false # public client (browser)
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits: { AccessToken: minutes, IdToken: minutes, RefreshToken: days }
+      EnableTokenRevocation: true
+  GroupStudent: { Type: AWS::Cognito::UserPoolGroup, Properties: { UserPoolId: !Ref UserPool, GroupName: student } }
+  GroupOrganizer: { Type: AWS::Cognito::UserPoolGroup, Properties: { UserPoolId: !Ref UserPool, GroupName: organizer } }
+  GroupVolunteer: { Type: AWS::Cognito::UserPoolGroup, Properties: { UserPoolId: !Ref UserPool, GroupName: volunteer } }
+  GroupFaculty: { Type: AWS::Cognito::UserPoolGroup, Properties: { UserPoolId: !Ref UserPool, GroupName: faculty } }
+  GroupAdmin: { Type: AWS::Cognito::UserPoolGroup, Properties: { UserPoolId: !Ref UserPool, GroupName: admin } }
+
+  # ---------------------------------------------------------------- ticket signing key (private key never leaves KMS)
+  TicketSigningKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Ed25519 key that signs QR tickets
+      KeySpec: ECC_NIST_EDWARDS25519 # verify availability in the target region before deploying
+      KeyUsage: SIGN_VERIFY
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # Delegates to IAM so only identities with explicit kms:* permissions (the function role below) can use the key.
+          - Sid: EnableIamPolicies
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action: 'kms:*'
+            Resource: '*'
+  TicketSigningKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/${AWS::StackName}-ticket-signing'
+      TargetKeyId: !Ref TicketSigningKey
+
+  # ---------------------------------------------------------------- email
+  SenderIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref SesFromAddress
+
+  # ---------------------------------------------------------------- API
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Authentication happens inside the app (user JWT, device token, public routes share one route table),
+      # so no gateway authorizer is attached. Gateway throttling is a coarse outer limit.
+      DefaultRouteSettings: { ThrottlingBurstLimit: 50, ThrottlingRateLimit: 25 }
+      CorsConfiguration:
+        AllowOrigins: !Ref CorsOrigins
+        AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 600
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      # Built by `npm run build:lambda` (single esbuild bundle, no node_modules needed at runtime).
+      CodeUri: ../../apps/api/dist-lambda/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 29 # API Gateway HTTP API hard limit is 30 s
+      LoggingConfig: { LogGroup: !Ref ApiLogGroup }
+      Environment:
+        Variables:
+          NODE_ENV: production
+          LOG_LEVEL: info
+          PLATFORM_NAME: !Ref PlatformName
+          COLLEGE_EMAIL_DOMAINS: !Ref CollegeEmailDomains
+          CORS_ORIGINS: !Join [',', !Ref CorsOrigins]
+          DDB_TABLE_NAME: !Ref GateFlowTable
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          TICKET_SIGNING_KMS_KEY_ID: !GetAtt TicketSigningKey.KeyId
+          SES_FROM_ADDRESS: !Ref SesFromAddress
+          POSTER_BUCKET: !Ref PosterBucket
+      Events:
+        Any:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: '/{proxy+}', Method: ANY }
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: GateFlowTableAccess
+              Effect: Allow
+              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
+              Resource: !GetAtt GateFlowTable.Arn
+            - Sid: SignAndReadPublicKeyOnly
+              Effect: Allow
+              Action: ['kms:Sign', 'kms:GetPublicKey']
+              Resource: !GetAtt TicketSigningKey.Arn
+            - Sid: SendFromTheVerifiedSenderOnly
+              Effect: Allow
+              Action: 'ses:SendEmail'
+              Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SesFromAddress}'
+              Condition: { StringEquals: { 'ses:FromAddress': !Ref SesFromAddress } }
+            - Sid: UploadsPrefixOnly
+              Effect: Allow
+              Action: ['s3:GetObject', 's3:PutObject']
+              Resource: !Sub '${PosterBucket.Arn}/uploads/*'
+
+Outputs:
+  ApiUrl: { Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/' }
+  UserPoolId: { Value: !Ref UserPool }
+  UserPoolClientId: { Value: !Ref UserPoolClient }
+  TableName: { Value: !Ref GateFlowTable }
+  TicketSigningKeyId: { Value: !GetAtt TicketSigningKey.KeyId }

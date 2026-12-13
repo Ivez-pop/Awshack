@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KeyAdministrationWithoutUse",
+      "Effect": "Allow",
+      "Principal": { "AWS": "${KEY_ADMIN_ROLE_ARN}" },
+      "Action": ["kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:Revoke*", "kms:Disable*", "kms:Get*", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:TagResource", "kms:UntagResource"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "TicketingServiceMaySignOnly",
+      "Effect": "Allow",
+      "Principal": { "AWS": "${API_TASK_ROLE_ARN}" },
+      "Action": ["kms:Sign", "kms:GetPublicKey", "kms:DescribeKey"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "kms:SigningAlgorithm": "ED25519_SHA_512" } }
+    },
+    {
+      "Sid": "NoPrivateKeyExport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:GetParametersForImport", "kms:ImportKeyMaterial"],
+      "Resource": "*"
+    }
+  ],
+  "_note": "Key spec: ECC_NIST_EDWARDS25519, usage SIGN_VERIFY. Verify the key spec/algorithm names against current AWS documentation before provisioning."
+}

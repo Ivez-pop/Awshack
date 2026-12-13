@@ -1,0 +1,8 @@
+{
+  "name": "@cep/web", "version": "0.0.0", "private": true, "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build" },
+  "dependencies": {
+    "@cep/types": "*", "@cep/ui": "*", "@cep/validation": "*",
+    "react": "^19.3.1", "react-dom": "^19.3.1", "react-router-dom": "^7.18.7", "zod": "^4.6.7"
+  }
+}

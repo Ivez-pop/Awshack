@@ -1,0 +1,21 @@
+import type { Principal } from '@cep/types';
+import type { OwnershipResolver } from '../platform/auth';
+import type { GateFlowStore } from './store';
+
+/**
+ * Event ownership = the event's `ownerSub` equals the verified token's `sub`. Gates resolve through their event.
+ * Resources this deployment does not model (registrations, tickets, extractions ...) are denied, never allowed by default.
+ */
+export function createOwnershipResolver(store: GateFlowStore): OwnershipResolver {
+  return {
+    async canManage(principal: Principal, resource: string, id: string) {
+      if (principal.kind !== 'user') return false;
+      let eventId: string | null;
+      if (resource === 'event') eventId = id;
+      else if (resource === 'gate') eventId = await store.getGateEventId(id);
+      else return false;
+      if (!eventId) return false;
+      return (await store.getEvent(eventId))?.ownerSub === principal.userId;
+    },
+  };
+}
