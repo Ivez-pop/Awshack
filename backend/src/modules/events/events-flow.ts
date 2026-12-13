@@ -6,6 +6,8 @@ import type { Principal } from '../../shared/types';
 import type { EventItem, EventPatch, GateFlowStore } from '../../shared/aws/store';
 import { presignS3Url, envCredentials } from '../../shared/aws/s3-presign';
 import type { AwsCredentials } from '../../shared/aws/s3-presign';
+import { safeNotify } from '../../shared/notify';
+import type { NotifyHook } from '../../shared/notify';
 import type { AssetUploadBody, CancelEventBody, ListEventsQuery, ScheduleBody, TicketTypesBody, UpdateEventBody } from './schemas';
 
 type Body<T extends z.ZodType> = z.infer<T>;
@@ -16,8 +18,12 @@ export interface EventAssets { bucket: string; region: string; creds?: () => Aws
 export interface EventsDeps {
   store: GateFlowStore;
   assets?: EventAssets;
+  notify?: NotifyHook;
   now?: () => Date;
 }
+
+/** Edits registrants must hear about (event modification alerts); wording fixes to title or description are not sent. */
+const ALERT_FIELDS: Record<string, string> = { venueName: 'venue', venueAddress: 'venue address', capacity: 'capacity', registrationClosesAt: 'registration deadline' };
 
 export const EVENTS_OPERATION_IDS = [
   'events.list', 'events.listManaged', 'events.update', 'events.cancel', 'events.putSchedule', 'events.putTicketTypes', 'events.createAssetUploadUrl',
@@ -97,13 +103,17 @@ export function createEventsHandlers(d: EventsDeps): HandlerMap {
     if (opens && closes && Date.parse(closes) <= Date.parse(opens)) throw new AppError('VALIDATION_FAILED', 'registrationClosesAt must be after registrationOpensAt.');
     if (b.capacity !== undefined && b.capacity < (current.registered ?? 0)) throw new AppError('UNPROCESSABLE', `Capacity cannot go below the ${current.registered} confirmed registrations.`);
     const patch: EventPatch = { ...b };
-    return view(outcome(await store.updateEvent(params.eventId!, patch, expectedVersion)));
+    const updated = outcome(await store.updateEvent(params.eventId!, patch, expectedVersion));
+    const changes = Object.keys(ALERT_FIELDS).filter((k) => k in b && (b as Record<string, unknown>)[k] !== (current as unknown as Record<string, unknown>)[k]).map((k) => ALERT_FIELDS[k]!);
+    if (changes.length && updated.status === 'published') await safeNotify(d.notify, { kind: 'event_updated', event: updated, changes });
+    return view(updated);
   };
 
   const cancel: Handler = async ({ params, body }) => {
     const r = await store.cancelEvent(params.eventId!, (body as Body<typeof CancelEventBody>).reason);
     if (r === 'missing') throw new AppError('NOT_FOUND', 'Event not found.');
     if (r === 'conflict') throw new AppError('CONFLICT', 'Only a published event can be cancelled.');
+    await safeNotify(d.notify, { kind: 'event_cancelled', event: r, reason: r.cancelReason ?? '' });
     return view(r);
   };
 
@@ -112,7 +122,11 @@ export function createEventsHandlers(d: EventsDeps): HandlerMap {
       .map((s) => ({ ...s, startsAt: new Date(s.startsAt).toISOString(), endsAt: new Date(s.endsAt).toISOString() }));
     const startsAt = schedule[0]?.startsAt ?? null;
     const endsAt = schedule.reduce<string | null>((m, s) => (!m || s.endsAt > m ? s.endsAt : m), null);
-    outcome(await store.updateEvent(params.eventId!, { schedule, startsAt, endsAt }));
+    const before = await store.getEvent(params.eventId!);
+    const updated = outcome(await store.updateEvent(params.eventId!, { schedule, startsAt, endsAt }));
+    if (updated.status === 'published' && (before?.startsAt !== startsAt || before?.endsAt !== endsAt || JSON.stringify(before?.schedule ?? []) !== JSON.stringify(schedule))) {
+      await safeNotify(d.notify, { kind: 'event_updated', event: updated, changes: ['schedule'] });
+    }
     return { ok: true };
   };
 

@@ -238,7 +238,7 @@ Resources:
           Statement:
             - Sid: GateFlowTableAccess
               Effect: Allow
-              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
+              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query', 'dynamodb:BatchWriteItem']
               Resource: [!GetAtt GateFlowTable.Arn, !Sub '${GateFlowTable.Arn}/index/GSI1']
             - Sid: ReadUsersAndManageRoleGroups
               Effect: Allow

@@ -10,6 +10,7 @@ import { gateFlowApi } from '../api/gate-flow';
 import { eventsApi } from '../api/events';
 import { registrationApi } from '../api/registrations';
 import { analyticsApi } from '../api/analytics';
+import { Announcements, EventRoom } from './room';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
@@ -69,6 +70,8 @@ export function EventWorkspacePage() {
       <Schedule event={event} onChange={reload} />
       <TicketTypes event={event} onChange={reload} />
       <Poster event={event} onChange={reload} />
+      <Announcements eventId={event.id} manager />
+      {event.status === 'published' && <EventRoom eventId={event.id} manager />}
       <Registrations event={event} />
       <Reports eventId={event.id} />
       <Headcount eventId={eventId} />

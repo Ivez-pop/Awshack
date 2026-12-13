@@ -89,3 +89,6 @@ a.cep-btn { text-decoration: none; }
 .cep-bars i { display: block; height: 12px; min-width: 2px; border-radius: var(--radius-2); background: var(--color-3); }
 .cep-bars b { text-align: right; }
 [role='tab'][aria-selected='true'] { background: var(--color-3); border-color: var(--color-3); color: var(--color-2); }
+.cep-chat { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: 10px; max-height: 420px; overflow-y: auto; }
+.cep-chat li { background: var(--color-2); border-radius: var(--radius-3); padding: 10px 14px; }
+.cep-muted { opacity: .55; }

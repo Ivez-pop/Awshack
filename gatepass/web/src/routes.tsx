@@ -7,6 +7,7 @@ import { EventCreatePage, EventWorkspacePage } from './pages/events';
 import { DiscoverPage, MyEventsPage } from './pages/discover';
 import { AdminPage } from './pages/admin';
 import { DashboardPage } from './pages/dashboard';
+import { NotificationsPage } from './pages/room';
 import { FollowingPage, MyOrganizersPage, OrganizerPublicPage, OrganizersPage } from './pages/organizers';
 
 export interface AppRoute {
@@ -32,6 +33,7 @@ export const appRoutes: readonly AppRoute[] = [
   { path: '/organizers', element: <OrganizersPage />, access: 'public', nav: 'Organizers' },
   { path: '/organizers/:organizerId', element: <OrganizerPublicPage />, access: 'public' },
   { path: '/following', element: <FollowingPage />, access: 'any', nav: 'Following' },
+  { path: '/notifications', element: <NotificationsPage />, access: 'any', nav: 'Notifications' },
   { path: '/dashboard', element: <DashboardPage />, access: 'any', nav: 'Dashboard' },
   { path: '/profile', element: <ProfilePage />, access: 'any', nav: 'Profile' },
   { path: '/events/:eventId', element: <EventPage />, access: 'public' },

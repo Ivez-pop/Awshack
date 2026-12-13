@@ -11,6 +11,7 @@ import { adminApi } from '../api/admin';
 import { useAsync } from '../api/use-async';
 import { useAuth } from '../auth/auth-context';
 import { when } from './discover';
+import { Announcements, EventRoom } from './room';
 
 const reg = registrationApi(api);
 const flow = gateFlowApi(api);
@@ -49,6 +50,7 @@ export function EventPage() {
       <p><strong>{when(e)}</strong>{e.venueName && <> · {e.venueName}</>}{e.venueAddress && <>, {e.venueAddress}</>}</p>
       {e.status === 'cancelled' && <ErrorState title="This event was cancelled" message="Registrations are closed and tickets are no longer valid." />}
       <p style={{ whiteSpace: 'pre-line' }}>{e.description}</p>
+      <Announcements eventId={eventId} />
       {e.schedule.length > 0 && (
         <Card title="Schedule">
           <ul>{e.schedule.map((s, i) => <li key={i}><strong>{s.title}</strong> · {when(s)}{s.venue ? ` · ${s.venue}` : ''}</li>)}</ul>
@@ -78,6 +80,7 @@ export function EventPage() {
       {result?.status === 'confirmed' && <p role="status">You are registered. Your ticket was emailed and is under <Link to="/tickets">My tickets</Link>.</p>}
       {session && !reported && <p><Button type="button" variant="ghost" onClick={() => void report()}>Report this event</Button></p>}
       {reported && <p role="status">Thanks. An admin will review your report.</p>}
+      {session && e.status === 'published' && <EventRoom eventId={eventId} />}
       {result?.status === 'waitlisted' && <p role="status">The event is full. You are number {result.waitlistPosition} on the waitlist; your ticket is issued automatically if a seat opens. See <Link to="/tickets">My tickets</Link>.</p>}
     </div>
   );

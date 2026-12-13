@@ -21,6 +21,9 @@ import { assetUrlFor, createEventsHandlers, eventView } from './modules/events/e
 import { createAuthHandlers } from './modules/auth/auth-flow';
 import { createDdbAnalyticsHandlers } from './modules/analytics/ddb-flow';
 import { ProfileStore } from './shared/aws/profiles';
+import { NotificationStore } from './shared/aws/notifications';
+import { Notifier } from './modules/notifications/notifier';
+import { createNotificationHandlers } from './modules/notifications/notifications-flow';
 import { OrganizerStore } from './shared/aws/organizer-store';
 import { createS3LogoStorage } from './shared/aws/s3-logos';
 import { createOrganizerHandlers, linkEventsToOrganizer } from './modules/organizers';
@@ -42,6 +45,9 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   const registrations = new RegistrationStore(ddb, table);
   const assets = config.POSTER_BUCKET && config.AWS_REGION ? { bucket: config.POSTER_BUCKET, region: config.AWS_REGION } : undefined;
   const mailer = new SesTicketMailer(new SESv2Client({ region: config.AWS_REGION }), from);
+  const notifications = new NotificationStore(ddb, table);
+  const notifier = new Notifier({ store: notifications, events: store, registrations, users, mailer, followers: (id) => organizers.listFollowers(id) });
+  const notify = notifier.hook;
   const flow = createGateFlowHandlers({ store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS });
   const organizerHandlers = createOrganizerHandlers({
     store: organizers, eventStatus: async (id) => (await store.getEvent(id))?.status ?? null,
@@ -55,11 +61,12 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       ...createRegistrationHandlers({
         store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS,
         registrations,
-        users, profiles, assetUrl: assetUrlFor(assets),
+        users, profiles, assetUrl: assetUrlFor(assets), notify,
       }),
-      ...createEventsHandlers({ store, assets }),
+      ...createEventsHandlers({ store, assets, notify }),
       ...createAuthHandlers({ users, profiles, admin }),
-      ...createAdminHandlers({ admin, store, users }),
+      ...createAdminHandlers({ admin, store, users, notify }),
+      ...createNotificationHandlers({ store: notifications, events: store, registrations, users, notifier, admin }),
       // Module 9: PostgreSQL rollups where a database is configured, otherwise computed from the DynamoDB table (the Lambda build).
       ...(db
         ? createAnalyticsHandlers(new AnalyticsService(new AnalyticsAccess(db), new PgAnalyticsRepository(db)))

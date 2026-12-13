@@ -6,6 +6,8 @@ import type { NewTicket, RegItem, RegistrationStore } from '../../shared/aws/reg
 import type { UserDirectory } from '../../shared/aws/user-directory';
 import type { ProfileStore } from '../../shared/aws/profiles';
 import type { EventEligibility } from '../../shared/aws/store';
+import { safeNotify } from '../../shared/notify';
+import type { NotifyHook } from '../../shared/notify';
 import type { KmsTicketSigner, TicketMailer } from './index';
 import { GENERAL_TICKET_TYPE_ID } from './schemas';
 import { eventDetails, eventView } from '../events/events-flow';
@@ -23,6 +25,7 @@ export interface RegistrationDeps {
   assetUrl?: (key: string | null | undefined) => string | null;
   /** Department and year of study for eligibility checks. */
   profiles: Pick<ProfileStore, 'get'>;
+  notify?: NotifyHook;
   now?: () => Date;
 }
 
@@ -113,6 +116,7 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
     if (r.kind === 'email_taken') throw new AppError('CONFLICT', 'This email already holds a ticket for this event.');
     if (r.kind === 'type_full') throw new AppError('CONFLICT', `${ticketType!.name} tickets are sold out. Choose another ticket type.`);
     if (r.kind === 'confirmed') await issue(r.ticket, event.title);
+    if (r.kind === 'confirmed' || r.kind === 'waitlisted') await safeNotify(d.notify, { kind: 'registered', event, userId: u.userId, status: r.kind });
     return regView(r.reg);
   };
 
@@ -121,7 +125,10 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
     const r = await regs.cancel(params.registrationId!, u.userId, now(), newTicket);
     if (!r) throw new AppError('NOT_FOUND', 'Registration not found.');
     if (r.kind === 'attended') throw new AppError('CONFLICT', 'This ticket has already been used to enter.');
-    if (r.promoted) await issue(r.promoted.ticket, event.title);
+    if (r.promoted) {
+      await issue(r.promoted.ticket, event.title);
+      await safeNotify(d.notify, { kind: 'promoted', event, userId: r.promoted.reg.userId });
+    }
     return regView(r.reg);
   };
 
@@ -148,6 +155,7 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
       const r = await store.publishEvent(params.eventId!);
       if (!r) throw new AppError('NOT_FOUND', 'Event not found.');
       if (!r.changed && r.event.status !== 'published') throw new AppError('CONFLICT', r.event.status === 'draft' ? 'Submit the event for admin approval before publishing.' : `Event is ${r.event.status} and cannot be published.`);
+      if (r.changed) await safeNotify(d.notify, { kind: 'event_published', event: r.event });
       return eventView(r.event, d.assetUrl);
     },
     'ticketing.register': register,

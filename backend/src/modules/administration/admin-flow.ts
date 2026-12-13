@@ -5,11 +5,14 @@ import type { AdminStore, ReportItem } from '../../shared/aws/admin';
 import type { GateFlowStore } from '../../shared/aws/store';
 import type { UserDirectory } from '../../shared/aws/user-directory';
 import { eventView } from '../events/events-flow';
+import { safeNotify } from '../../shared/notify';
+import type { NotifyHook } from '../../shared/notify';
 
 export interface AdminDeps {
   admin: AdminStore;
   store: GateFlowStore;
   users: Pick<UserDirectory, 'lookup'>;
+  notify?: NotifyHook;
   now?: () => Date;
 }
 
@@ -58,7 +61,9 @@ export function createAdminHandlers(d: AdminDeps): HandlerMap {
     },
     'administration.moderateEvent': async ({ principal, params, body }) => {
       const a = adminOnly(principal);
-      outcome(await admin.moderateEvent(params.eventId!, { ...(body as { action: 'unpublish' | 'cancel'; reason: string }), by: a.userId, at: now() }), 'Event', 'Only a published event can be moderated.');
+      const b = body as { action: 'unpublish' | 'cancel'; reason: string };
+      outcome(await admin.moderateEvent(params.eventId!, { ...b, by: a.userId, at: now() }), 'Event', 'Only a published event can be moderated.');
+      if (b.action === 'cancel') await safeNotify(d.notify, { kind: 'event_cancelled', event: (await store.getEvent(params.eventId!))!, reason: b.reason });
       return { ok: true };
     },
     'administration.suspendUser': async ({ principal, params, body }) => {

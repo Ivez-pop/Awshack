@@ -11,4 +11,11 @@ export class SesTicketMailer implements TicketMailer {
     const raw = buildTicketMime({ from: this.from, to: i.to, recipientName: i.recipientName ?? '', eventTitle: i.eventTitle, ticketId: i.ticketId, qrPng });
     await this.ses.send(new SendEmailCommand({ Content: { Raw: { Data: Buffer.from(raw) } } }));
   }
+  /** Plain-text notice (announcements, event changes); Module 7 decides who receives it. */
+  async sendNotice(i: { to: string; subject: string; text: string }) {
+    await this.ses.send(new SendEmailCommand({
+      FromEmailAddress: this.from, Destination: { ToAddresses: [i.to] },
+      Content: { Simple: { Subject: { Data: i.subject.slice(0, 200), Charset: 'UTF-8' }, Body: { Text: { Data: i.text, Charset: 'UTF-8' } } } },
+    }));
+  }
 }
