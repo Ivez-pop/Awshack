@@ -24,7 +24,7 @@ const at = (path: string) => render(
         <Route path="/verify" element={<VerifyPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/profile" element={<div>profile page</div>} />
+        <Route path="/events" element={<div>events page</div>} />
       </Routes>
     </MemoryRouter>
   </AuthProvider>,
@@ -85,7 +85,7 @@ describe('auth pages', () => {
     expect(await screen.findByText('Choose a new password')).toBeTruthy();
     type('New password', 'NewPassw0rd-long'); type('Confirm new password', 'NewPassw0rd-long');
     fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
-    expect(await screen.findByText('profile page')).toBeTruthy();
+    expect(await screen.findByText('events page')).toBeTruthy();
     expect(cognito.completeNewPassword).toHaveBeenCalledWith({ session: 's', email: 'a@college.edu' }, 'NewPassw0rd-long');
   });
 

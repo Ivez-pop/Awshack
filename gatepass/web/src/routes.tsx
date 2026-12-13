@@ -4,6 +4,7 @@ import { ForgotPasswordPage, LoginPage, SignUpPage, VerifyPage } from './pages/a
 import { ProfilePage } from './pages/profile';
 import { EventPage, MyCertificatesPage, MyTicketsPage, VerifyCertificatePage } from './pages/tickets';
 import { EventCreatePage, EventWorkspacePage } from './pages/events';
+import { DiscoverPage, MyEventsPage } from './pages/discover';
 
 export interface AppRoute {
   path: string;
@@ -12,21 +13,25 @@ export interface AppRoute {
   access: 'public' | 'any' | readonly Role[];
   /** Shown in the navigation for users who may open it. */
   nav?: string;
+  /** Sign-in pages use the bare centred layout; everything else gets the app header. */
+  shell?: 'auth';
 }
 
 const organiser = ['organizer', 'admin'] as const;
 
 /** Single source of truth for routing, route protection and navigation. */
 export const appRoutes: readonly AppRoute[] = [
-  { path: '/login', element: <LoginPage />, access: 'public' },
-  { path: '/signup', element: <SignUpPage />, access: 'public' },
-  { path: '/verify', element: <VerifyPage />, access: 'public' },
-  { path: '/forgot-password', element: <ForgotPasswordPage />, access: 'public' },
+  { path: '/login', element: <LoginPage />, access: 'public', shell: 'auth' },
+  { path: '/signup', element: <SignUpPage />, access: 'public', shell: 'auth' },
+  { path: '/verify', element: <VerifyPage />, access: 'public', shell: 'auth' },
+  { path: '/forgot-password', element: <ForgotPasswordPage />, access: 'public', shell: 'auth' },
+  { path: '/events', element: <DiscoverPage />, access: 'public', nav: 'Events' },
   { path: '/profile', element: <ProfilePage />, access: 'any', nav: 'Profile' },
-  { path: '/events/:eventId', element: <EventPage />, access: 'any' },
+  { path: '/events/:eventId', element: <EventPage />, access: 'public' },
   { path: '/certificates/:code', element: <VerifyCertificatePage />, access: 'public' },
   { path: '/certificates', element: <MyCertificatesPage />, access: 'any', nav: 'My certificates' },
   { path: '/tickets', element: <MyTicketsPage />, access: 'any', nav: 'My tickets' },
-  { path: '/organizer/events/new', element: <EventCreatePage />, access: organiser, nav: 'New event' },
+  { path: '/organizer/events', element: <MyEventsPage />, access: organiser, nav: 'My events' },
+  { path: '/organizer/events/new', element: <EventCreatePage />, access: organiser },
   { path: '/organizer/events/:eventId', element: <EventWorkspacePage />, access: organiser },
 ];

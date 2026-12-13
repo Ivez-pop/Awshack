@@ -15,11 +15,11 @@ export function AppRoutes() {
   );
   return (
     <Routes>
-      <Route element={<AuthLayout />}>{appRoutes.filter((r) => r.access === 'public').map(render)}</Route>
+      <Route element={<AuthLayout />}>{appRoutes.filter((r) => r.shell === 'auth').map(render)}</Route>
       <Route element={<AppLayout />}>
-        {appRoutes.filter((r) => r.access !== 'public').map(render)}
+        {appRoutes.filter((r) => r.shell !== 'auth').map(render)}
         <Route path="/forbidden" element={<Forbidden />} />
-        <Route path="/" element={<Navigate to="/profile" replace />} />
+        <Route path="/" element={<Navigate to="/events" replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

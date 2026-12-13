@@ -37,9 +37,16 @@ Resources:
       AttributeDefinitions:
         - { AttributeName: PK, AttributeType: S }
         - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
       KeySchema:
         - { AttributeName: PK, KeyType: HASH }
         - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        # event discovery and "my events" (EVENT#<e> META carries GSI1PK = 'EVENTS')
+        - IndexName: GSI1
+          KeySchema: [{ AttributeName: GSI1PK, KeyType: HASH }, { AttributeName: GSI1SK, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
       TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
       SSESpecification: { SSEEnabled: true }
@@ -55,6 +62,10 @@ Resources:
       BucketEncryption:
         ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
       VersioningConfiguration: { Status: Enabled }
+      # browsers PUT posters straight to S3 with the presigned URL the API returns
+      CorsConfiguration:
+        CorsRules:
+          - { AllowedMethods: [PUT, GET], AllowedOrigins: !Ref CorsOrigins, AllowedHeaders: [content-type], MaxAge: 600 }
       LifecycleConfiguration:
         Rules:
           - { Id: abort-incomplete-uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } }
@@ -228,7 +239,7 @@ Resources:
             - Sid: GateFlowTableAccess
               Effect: Allow
               Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
-              Resource: !GetAtt GateFlowTable.Arn
+              Resource: [!GetAtt GateFlowTable.Arn, !Sub '${GateFlowTable.Arn}/index/GSI1']
             - Sid: ReadRegistrantEmail
               Effect: Allow
               Action: ['cognito-idp:AdminGetUser']

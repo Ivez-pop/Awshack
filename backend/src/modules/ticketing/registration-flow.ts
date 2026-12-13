@@ -6,6 +6,7 @@ import type { NewTicket, RegItem, RegistrationStore } from '../../shared/aws/reg
 import type { UserDirectory } from '../../shared/aws/user-directory';
 import type { KmsTicketSigner, TicketMailer } from './index';
 import { GENERAL_TICKET_TYPE_ID } from './schemas';
+import { eventDetails, eventView } from '../events/events-flow';
 import type { RegisterForEventBody } from './schemas';
 import type { z } from 'zod';
 
@@ -16,6 +17,8 @@ export interface RegistrationDeps {
   signer: Pick<KmsTicketSigner, 'kid' | 'sign'>;
   mailer: TicketMailer;
   ticketTtlDays: number;
+  /** Presigned link for a stored poster key (events-flow assetUrlFor). */
+  assetUrl?: (key: string | null | undefined) => string | null;
   now?: () => Date;
 }
 
@@ -31,12 +34,6 @@ const iso = (d: Date) => d.toISOString();
 export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
   const now = d.now ?? (() => new Date());
   const { store, registrations: regs } = d;
-
-  const eventView = (e: EventItem) => ({
-    id: e.eventId, organizerId: e.ownerSub, title: e.title, description: e.description, category: e.category, status: e.status, venueName: e.venueName,
-    startsAt: null, endsAt: null, capacity: e.capacity, registrationOpensAt: e.registrationOpensAt ?? null, registrationClosesAt: e.registrationClosesAt ?? null,
-    posterUrl: null, bannerUrl: null, version: e.version,
-  });
 
   /** shortcut: a gate is picked by hashing the ticket id over the event's gates (stable while the gate list is stable); the scanner does not enforce it. Upgrade when gates map to ticket types. */
   const pickGate = async (eventId: string, ticketId: string) => {
@@ -120,15 +117,16 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
   return {
     'events.get': async ({ principal, params }) => {
       const e = await store.getEvent(params.eventId!);
-      if (!e || (e.status !== 'published' && !(principal?.kind === 'user' && principal.userId === e.ownerSub))) throw new AppError('NOT_FOUND', 'Event not found.');
-      return eventView(e);
+      const manager = principal?.kind === 'user' && (principal.userId === e?.ownerSub || principal.roles.includes('admin'));
+      if (!e || (e.status !== 'published' && !manager)) throw new AppError('NOT_FOUND', 'Event not found.');
+      return { ...eventView(e, d.assetUrl), ...eventDetails(e) };
     },
-    // shortcut: draft -> published directly; the submit/approve workflow is not part of this deployment. Upgrade when events lifecycle is implemented.
+    // approved -> published; drafts go through events.submitForApproval and an admin decision first
     'events.publish': async ({ params }) => {
       const r = await store.publishEvent(params.eventId!);
       if (!r) throw new AppError('NOT_FOUND', 'Event not found.');
-      if (!r.changed && r.event.status !== 'published') throw new AppError('CONFLICT', `Event is ${r.event.status} and cannot be published.`);
-      return eventView(r.event);
+      if (!r.changed && r.event.status !== 'published') throw new AppError('CONFLICT', r.event.status === 'draft' ? 'Submit the event for admin approval before publishing.' : `Event is ${r.event.status} and cannot be published.`);
+      return eventView(r.event, d.assetUrl);
     },
     'ticketing.register': register,
     'ticketing.listMine': async ({ principal }) => ({ items: await Promise.all((await regs.listMine(user(principal).userId)).map(regView)), nextCursor: null }),

@@ -2,25 +2,34 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Card, EmptyState, ErrorState, Field, LoadingState } from '@cep/ui';
-import { CreateEventBody } from '@contracts/modules/events/schemas';
+import { CreateEventBody, EventDetailSchema, ScheduleItemInput, TicketTypeInput } from '@contracts/modules/events/schemas';
 import { CreateGateBody, GateSchema, HeadcountSchema, ManualAttendanceBody } from '@contracts/modules/gates/schemas';
 import type { ParticipantImportReport } from '@contracts/modules/events/schemas';
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
-import { registrationApi } from '../api/registrations';
+import { eventsApi } from '../api/events';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
-import { rememberEvent } from '../recent-events';
 
 const flow = gateFlowApi(api);
-const registrations = registrationApi(api);
+const events = eventsApi(api);
+const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
+/** Empty form inputs mean "not set", so the shared API schema sees undefined rather than "". */
+const blank = (v: unknown) => (v === '' || v == null ? undefined : v);
+const num = (v: unknown) => (v === '' || v == null ? undefined : Number(v));
+const isoOrUndef = (v: unknown) => (v ? new Date(String(v)).toISOString() : undefined);
+/** datetime-local wants local time without zone. */
+const localInput = (iso: string | null | undefined) => (iso ? new Date(new Date(iso).getTime() - new Date(iso).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '');
 
 export function EventCreatePage() {
   const navigate = useNavigate();
-  const { errors, submitError, pending, submit } = useForm(CreateEventBody, async (body) => {
+  const schema = z.preprocess((v) => {
+    const o = v as Record<string, unknown>;
+    return { ...o, venueName: blank(o.venueName), venueAddress: blank(o.venueAddress), capacity: num(o.capacity), registrationOpensAt: isoOrUndef(o.registrationOpensAt), registrationClosesAt: isoOrUndef(o.registrationClosesAt) };
+  }, CreateEventBody);
+  const { errors, submitError, pending, submit } = useForm(schema, async (body) => {
     const e = await flow.createEvent(body);
-    rememberEvent({ id: e.id, title: e.title });
     navigate(`/organizer/events/${e.id}`);
   });
   return (
@@ -28,7 +37,12 @@ export function EventCreatePage() {
       <h1>Create event</h1>
       <Field label="Title" name="title" error={errors.title} />
       <Field label="Category" name="category" error={errors.category} />
+      <TextArea label="Description" name="description" error={errors.description} />
       <Field label="Venue" name="venueName" error={errors.venueName} />
+      <Field label="Venue address" name="venueAddress" error={errors.venueAddress} />
+      <Field label="Capacity" name="capacity" type="number" min={1} error={errors.capacity} />
+      <Field label="Registration opens" name="registrationOpensAt" type="datetime-local" error={errors.registrationOpensAt} />
+      <Field label="Registration closes" name="registrationClosesAt" type="datetime-local" error={errors.registrationClosesAt} />
       {submitError && <ErrorState title="Could not create event" message={submitError} />}
       <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Create event'}</Button>
     </form>
@@ -37,11 +51,20 @@ export function EventCreatePage() {
 
 export function EventWorkspacePage() {
   const { eventId = '' } = useParams();
+  const load = useCallback((signal: AbortSignal) => events.get(eventId, signal), [eventId]);
+  const { state, reload } = useAsync(load);
+  if (state.status === 'loading') return <LoadingState />;
+  if (state.status === 'error') return <ErrorState title="Could not load event" message={state.error.message} onRetry={reload} />;
+  const event = state.data;
   return (
     <div>
-      <h1>Event</h1>
-      <p><code>{eventId}</code></p>
-      <Publish eventId={eventId} />
+      <p className="cep-eyebrow">{event.category} · {event.status.replace('_', ' ')}</p>
+      <h1>{event.title}</h1>
+      <Lifecycle event={event} onChange={reload} />
+      <Details event={event} onChange={reload} />
+      <Schedule event={event} onChange={reload} />
+      <TicketTypes event={event} onChange={reload} />
+      <Poster event={event} onChange={reload} />
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
       <Certificates eventId={eventId} />
@@ -53,22 +76,176 @@ export function EventWorkspacePage() {
   );
 }
 
-function Publish({ eventId }: { eventId: string }) {
-  const load = useCallback((signal: AbortSignal) => registrations.getEvent(eventId, signal), [eventId]);
-  const { state, reload } = useAsync(load);
+type EventDetail = z.infer<typeof EventDetailSchema>;
+type CardProps = { event: EventDetail; onChange: () => void };
+
+function TextArea({ label, name, error, defaultValue }: { label: string; name: string; error?: string; defaultValue?: string }) {
+  return (
+    <div className="cep-field">
+      <label htmlFor={`f-${name}`}>{label}</label>
+      <textarea id={`f-${name}`} name={name} rows={4} defaultValue={defaultValue} aria-invalid={!!error} />
+      {error && <p role="alert" className="cep-error-text">{error}</p>}
+    </div>
+  );
+}
+
+/** Status and the next step: draft -> submit for approval -> (admin approves) -> publish -> cancel. */
+function Lifecycle({ event, onChange }: CardProps) {
   const [error, setError] = useState<string | null>(null);
-  async function publish() {
-    setError(null);
-    try { await registrations.publishEvent(eventId); reload(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); }
+  const [busy, setBusy] = useState(false);
+  async function run(f: () => Promise<unknown>) {
+    setBusy(true); setError(null);
+    try { await f(); onChange(); } catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
+  const link = `${window.location.origin}/events/${event.id}`;
+  const STEP: Record<string, string> = {
+    draft: 'Draft. Fill in the details below, then submit the event for admin approval.',
+    pending_approval: 'Waiting for an admin to approve the event.',
+    approved: 'Approved. Publish it to open registration.',
+    rejected: 'An admin rejected this event. Edit it and submit again.',
+    published: 'Published. Share the link so people can register.',
+    cancelled: 'Cancelled. Registrants can no longer use their tickets.',
+    completed: 'Completed.',
+  };
+  return (
+    <Card title="Status">
+      <p>{STEP[event.status] ?? event.status}</p>
+      {event.status === 'published' && <p><code>{link}</code></p>}
+      <div className="cep-row">
+        {(event.status === 'draft' || event.status === 'rejected') && <Button type="button" disabled={busy} onClick={() => void run(() => events.submit(event.id))}>Submit for approval</Button>}
+        {event.status === 'approved' && <Button type="button" disabled={busy} onClick={() => void run(() => events.publish(event.id))}>Publish event</Button>}
+        {event.status === 'published' && <Button type="button" variant="ghost" disabled={busy} onClick={() => {
+          const reason = window.prompt('Cancel this event? Every ticket stops working.\n\nReason (shown to registrants, 3+ characters):');
+          if (reason !== null) void run(() => events.cancel(event.id, { reason }));
+        }}>Cancel event</Button>}
+      </div>
+      {error && <ErrorState title="Could not update the event" message={error} />}
+    </Card>
+  );
+}
+
+function Details({ event, onChange }: CardProps) {
+  const [saved, setSaved] = useState(false);
+  const schema = z.preprocess((v) => {
+    const o = v as Record<string, unknown>;
+    return { ...o, venueName: blank(o.venueName), venueAddress: blank(o.venueAddress), capacity: num(o.capacity),
+      registrationOpensAt: isoOrUndef(o.registrationOpensAt), registrationClosesAt: isoOrUndef(o.registrationClosesAt), expectedVersion: event.version };
+  }, z.object({ title: CreateEventBody.shape.title, description: z.string().trim().max(10_000), category: CreateEventBody.shape.category,
+    venueName: z.string().trim().max(200).optional(), venueAddress: z.string().trim().max(500).optional(), capacity: z.number().int().min(1).optional(),
+    registrationOpensAt: z.string().optional(), registrationClosesAt: z.string().optional(), expectedVersion: z.number().int() }));
+  const { errors, submitError, pending, submit } = useForm(schema, async (body) => { await events.update(event.id, body); setSaved(true); onChange(); });
+  const locked = event.status === 'cancelled' || event.status === 'completed';
+  return (
+    <Card title="Details">
+      <form noValidate onSubmit={(e) => { e.preventDefault(); setSaved(false); void submit(e.currentTarget); }}>
+        <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, width: '100%' }}>
+          <Field label="Title" name="title" defaultValue={event.title} error={errors.title} />
+          <Field label="Category" name="category" defaultValue={event.category} error={errors.category} />
+          <TextArea label="Description" name="description" defaultValue={event.description} error={errors.description} />
+          <Field label="Venue" name="venueName" defaultValue={event.venueName ?? ''} error={errors.venueName} />
+          <Field label="Venue address" name="venueAddress" defaultValue={event.venueAddress ?? ''} error={errors.venueAddress} />
+          <Field label="Capacity" name="capacity" type="number" min={1} defaultValue={event.capacity ?? ''} error={errors.capacity} />
+          <Field label="Registration opens" name="registrationOpensAt" type="datetime-local" defaultValue={localInput(event.registrationOpensAt)} error={errors.registrationOpensAt} />
+          <Field label="Registration closes" name="registrationClosesAt" type="datetime-local" defaultValue={localInput(event.registrationClosesAt)} error={errors.registrationClosesAt} />
+          {submitError && <ErrorState title="Could not save" message={submitError} />}
+          {saved && <p role="status">Saved.</p>}
+          <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save details'}</Button>
+        </fieldset>
+      </form>
+    </Card>
+  );
+}
+
+/** One row per session; rows with no title are ignored. */
+function Schedule({ event, onChange }: CardProps) {
+  const [rows, setRows] = useState(() => event.schedule.map((s) => ({ ...s, startsAt: localInput(s.startsAt), endsAt: localInput(s.endsAt), venue: s.venue ?? '' })));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const set = (i: number, k: string, v: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  async function save() {
+    setError(null); setSaved(false);
+    const items = rows.filter((r) => r.title.trim()).map((r) => ({ title: r.title.trim(), startsAt: isoOrUndef(r.startsAt), endsAt: isoOrUndef(r.endsAt), ...(r.venue.trim() ? { venue: r.venue.trim() } : {}) }));
+    const bad = items.findIndex((i) => !ScheduleItemInput.safeParse(i).success);
+    if (bad >= 0) { setError(`Row ${bad + 1}: give a start and an end after it.`); return; }
+    try { await events.putSchedule(event.id, { items: items as z.input<typeof ScheduleItemInput>[] }); setSaved(true); onChange(); } catch (e) { setError(message(e)); }
   }
   return (
-    <Card title="Registration">
-      {state.status === 'loading' && <LoadingState />}
-      {state.status === 'error' && <ErrorState title="Could not load event" message={state.error.message} onRetry={reload} />}
-      {state.status === 'success' && (state.data.status === 'published'
-        ? <p>Published. Share <code>{`${window.location.origin}/events/${eventId}`}</code> so people can register.</p>
-        : <><p>Status: {state.data.status}. Attendees can register only once the event is published.</p><Button type="button" onClick={() => void publish()}>Publish event</Button></>)}
-      {error && <ErrorState title="Could not publish" message={error} />}
+    <Card title="Schedule">
+      {rows.length === 0 && <EmptyState title="No sessions yet" hint="The event start and end come from the schedule." />}
+      {rows.map((r, i) => (
+        <div key={i} className="cep-row">
+          <input aria-label={`Session ${i + 1} title`} placeholder="Session title" value={r.title} onChange={(e) => set(i, 'title', e.target.value)} />
+          <input aria-label={`Session ${i + 1} start`} type="datetime-local" value={r.startsAt} onChange={(e) => set(i, 'startsAt', e.target.value)} />
+          <input aria-label={`Session ${i + 1} end`} type="datetime-local" value={r.endsAt} onChange={(e) => set(i, 'endsAt', e.target.value)} />
+          <input aria-label={`Session ${i + 1} venue`} placeholder="Room (optional)" value={r.venue} onChange={(e) => set(i, 'venue', e.target.value)} />
+          <Button type="button" variant="ghost" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>Remove</Button>
+        </div>
+      ))}
+      <div className="cep-row" style={{ marginTop: '1rem' }}>
+        <Button type="button" variant="ghost" onClick={() => setRows((x) => [...x, { title: '', startsAt: '', endsAt: '', venue: '' }])}>Add session</Button>
+        <Button type="button" onClick={() => void save()}>Save schedule</Button>
+      </div>
+      {error && <ErrorState title="Could not save the schedule" message={error} />}
+      {saved && <p role="status">Schedule saved.</p>}
+    </Card>
+  );
+}
+
+function TicketTypes({ event, onChange }: CardProps) {
+  const [rows, setRows] = useState(() => event.ticketTypes.map((t) => ({ id: t.id, name: t.name, capacity: String(t.capacity), years: t.eligibility?.yearsOfStudy?.join(', ') ?? '' })));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const set = (i: number, k: string, v: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  async function save() {
+    setError(null); setSaved(false);
+    const types = rows.filter((r) => r.name.trim()).map((r) => {
+      const years = r.years.split(/[\s,]+/).filter(Boolean).map(Number);
+      return { ...(r.id ? { id: r.id } : {}), name: r.name.trim(), capacity: Number(r.capacity), ...(years.length ? { eligibility: { yearsOfStudy: years } } : {}) };
+    });
+    const bad = types.findIndex((t) => !TicketTypeInput.safeParse(t).success);
+    if (!types.length) { setError('Add at least one ticket type.'); return; }
+    if (bad >= 0) { setError(`Row ${bad + 1}: give a name, a capacity of 0 or more, and years between 1 and 8.`); return; }
+    try { await events.putTicketTypes(event.id, { ticketTypes: types }); setSaved(true); onChange(); } catch (e) { setError(message(e)); }
+  }
+  return (
+    <Card title="Ticket types">
+      <p>Capacities must add up to no more than the event capacity. Use the ids below to restrict gates to ticket types.</p>
+      {rows.map((r, i) => (
+        <div key={i} className="cep-row">
+          <input aria-label={`Ticket type ${i + 1} name`} placeholder="Name (e.g. General)" value={r.name} onChange={(e) => set(i, 'name', e.target.value)} />
+          <input aria-label={`Ticket type ${i + 1} capacity`} type="number" min={0} placeholder="Seats" value={r.capacity} onChange={(e) => set(i, 'capacity', e.target.value)} />
+          <input aria-label={`Ticket type ${i + 1} eligible years`} placeholder="Years (e.g. 3, 4)" value={r.years} onChange={(e) => set(i, 'years', e.target.value)} />
+          {r.id && <code>{r.id.slice(0, 8)}</code>}
+          <Button type="button" variant="ghost" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>Remove</Button>
+        </div>
+      ))}
+      <div className="cep-row" style={{ marginTop: '1rem' }}>
+        <Button type="button" variant="ghost" onClick={() => setRows((x) => [...x, { id: '', name: '', capacity: '', years: '' }])}>Add ticket type</Button>
+        <Button type="button" onClick={() => void save()}>Save ticket types</Button>
+      </div>
+      {error && <ErrorState title="Could not save ticket types" message={error} />}
+      {saved && <p role="status">Ticket types saved.</p>}
+    </Card>
+  );
+}
+
+function Poster({ event, onChange }: CardProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) { setError('Use a JPEG, PNG or PDF file.'); return; }
+    if (file.size > 10_000_000) { setError('The file is larger than 10 MB.'); return; }
+    setBusy(true);
+    try { await events.uploadAsset(event.id, 'poster', file); onChange(); } catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
+  return (
+    <Card title="Poster">
+      {event.posterUrl && <img className="cep-poster" src={event.posterUrl} alt={`${event.title} poster`} />}
+      <input type="file" accept="image/jpeg,image/png,application/pdf" aria-label="Poster file" disabled={busy} onChange={(e) => void upload(e.target.files?.[0])} />
+      {busy && <LoadingState label="Uploading…" />}
+      {error && <ErrorState title="Could not upload the poster" message={error} />}
     </Card>
   );
 }

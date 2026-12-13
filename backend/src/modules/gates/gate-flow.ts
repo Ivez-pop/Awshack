@@ -3,6 +3,7 @@ import { toCsv } from '../analytics';
 import { AppError, signTicketToken, verifyTicketToken } from '../../shared';
 import type { Handler, HandlerMap } from '../../shared';
 import type { CreateEventBody, ParticipantImportBody } from '../events';
+import { eventView } from '../events/events-flow';
 import type * as gates from './schemas';
 import { gateAllowsTicketType } from './schemas';
 import type * as tickets from '../ticketing/schemas';
@@ -49,12 +50,8 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   const createEvent: Handler = async ({ principal, body }) => {
     const u = user(principal);
     const b = body as Body<typeof CreateEventBody>;
-    const e = await store.createEvent({ ownerSub: u.userId, title: b.title, description: b.description, category: b.category, venueName: b.venueName ?? null, capacity: b.capacity ?? null, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null });
-    return {
-      id: e.eventId, organizerId: u.userId, title: e.title, description: e.description, category: e.category, status: 'draft', venueName: e.venueName,
-      startsAt: null, endsAt: null, capacity: e.capacity, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null,
-      posterUrl: null, bannerUrl: null, version: e.version,
-    };
+    const e = await store.createEvent({ ownerSub: u.userId, title: b.title, description: b.description, category: b.category, venueName: b.venueName ?? null, capacity: b.capacity ?? null, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null, venueAddress: b.venueAddress ?? null, eligibility: b.eligibility ?? null });
+    return eventView(e);
   };
 
   const gateView = (g: GateItem, volunteerIds: string[] = []) =>

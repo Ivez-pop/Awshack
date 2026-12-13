@@ -4,6 +4,7 @@ import type { Principal } from '../../shared/types';
 import type { AdminStore, ReportItem, VerificationItem } from '../../shared/aws/admin';
 import type { GateFlowStore } from '../../shared/aws/store';
 import type { UserDirectory } from '../../shared/aws/user-directory';
+import { eventView } from '../events/events-flow';
 
 export interface AdminDeps {
   admin: AdminStore;
@@ -49,12 +50,7 @@ export function createAdminHandlers(d: AdminDeps): HandlerMap {
     const r = await admin.submitEvent(params.eventId!, u.userId, now());
     if (r === 'missing') throw new AppError('NOT_FOUND', 'Event not found.');
     if (r === 'conflict') throw new AppError('CONFLICT', 'Only a draft can be submitted for approval.');
-    const e = (await store.getEvent(params.eventId!))!;
-    return {
-      id: e.eventId, organizerId: e.ownerSub, title: e.title, description: e.description, category: e.category, status: e.status, venueName: e.venueName,
-      startsAt: null, endsAt: null, capacity: e.capacity, registrationOpensAt: e.registrationOpensAt ?? null, registrationClosesAt: e.registrationClosesAt ?? null,
-      posterUrl: null, bannerUrl: null, version: e.version,
-    };
+    return eventView((await store.getEvent(params.eventId!))!);
   };
 
   return {

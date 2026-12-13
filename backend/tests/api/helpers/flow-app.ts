@@ -8,6 +8,7 @@ import { DEVICE_TOKEN_PREFIX, createCognitoAuth } from '../../../src/shared/aws/
 import { createOwnershipResolver } from '../../../src/shared/aws/ownership';
 import { GateFlowStore, sha256Hex } from '../../../src/shared/aws/store';
 import { createGateFlowHandlers } from '../../../src/modules/gates/gate-flow';
+import { createEventsHandlers } from '../../../src/modules/events/events-flow';
 import { DDB_LOCAL_DIR, startDynamoLocal } from './ddb-local';
 import { CLIENT, POOL, mintToken, testVerifier } from './jwt';
 import { MemoryGateFlowStore } from './memory-store';
@@ -45,14 +46,17 @@ async function start(makeStore: () => Promise<{ store: GateFlowStore; stop: () =
     auth: createCognitoAuth({ userPoolId: POOL, clientId: CLIENT, store, verifier: testVerifier() }),
     ownership: createOwnershipResolver(store),
     validateResponses: true,
-    handlers: createGateFlowHandlers({
+    handlers: {
+      ...createEventsHandlers({ store, now: () => clock.now, assets: { bucket: 'posters', region: 'eu-west-1', creds: () => ({ accessKeyId: 'AKIDTEST', secretAccessKey: 'secret' }) } }),
+      ...createGateFlowHandlers({
       store, ticketTtlDays: 30, now: () => clock.now,
       signer: {
         kid: 'test-key', publicKeyRaw: async () => raw, verificationKeys: async () => keys,
         sign: async (d) => new Uint8Array(await crypto.subtle.sign('Ed25519', kp.privateKey, d as Uint8Array<ArrayBuffer>)),
       },
       mailer: { sendTicket: async (m) => { sent.push(m); } },
-    }),
+      }),
+    },
   });
   const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
   const f: Flow = {

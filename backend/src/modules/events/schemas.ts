@@ -39,6 +39,14 @@ export const EventSchema = z.object({
   version: z.number().int(),
 });
 
+/** events.get: the event plus what a participant needs before registering. */
+export const EventDetailSchema = EventSchema.extend({
+  venueAddress: z.string().nullable(),
+  eligibility: EligibilitySchema.nullable(),
+  schedule: z.array(z.object({ title: z.string(), startsAt: IsoDateTime, endsAt: IsoDateTime, venue: z.string().optional() })),
+  ticketTypes: z.array(z.object({ id: IdSchema, name: z.string(), capacity: z.number().int(), priceMinor: z.number().int(), eligibility: EligibilitySchema.nullable() })),
+});
+
 export const CreateEventBody = z.object({
   title: z.string().trim().min(3).max(200),
   description: z.string().trim().max(10_000).default(''),

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { GateFlowStore, conflictKindFor, sha256Hex } from '../../../src/shared/aws/store';
-import type { CertificateItem, ConflictItem, DeviceItem, EventItem, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
+import { FINAL_EVENT_STATUSES, GateFlowStore, conflictKindFor, sha256Hex } from '../../../src/shared/aws/store';
+import type { CertificateItem, ConflictItem, DeviceItem, EventItem, EventPatch, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
 
 /**
  * In-memory stand-in for GateFlowStore (same public methods and results as the DynamoDB version) so the real Fastify app can run
@@ -25,6 +25,34 @@ export class MemoryGateFlowStore {
     return item;
   }
   async getEvent(id: string) { return this.events.get(id) ?? null; }
+  async listEvents() { return [...this.events.values()].reverse(); }
+  async updateEvent(id: string, patch: EventPatch, expectedVersion?: number) {
+    const e = this.events.get(id);
+    if (!e) return 'missing' as const;
+    if (FINAL_EVENT_STATUSES.includes(e.status)) return 'final' as const;
+    if (expectedVersion !== undefined && e.version !== expectedVersion) return 'stale' as const;
+    const next = { ...e, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)), version: e.version + 1 };
+    this.events.set(id, next);
+    return next;
+  }
+  async cancelEvent(id: string, reason: string) {
+    const e = this.events.get(id);
+    if (!e) return 'missing' as const;
+    if (e.status !== 'published') return 'conflict' as const;
+    const next = { ...e, status: 'cancelled', cancelReason: reason, version: e.version + 1 };
+    this.events.set(id, next);
+    return next;
+  }
+  async publishEvent(id: string) {
+    const e = this.events.get(id);
+    if (!e) return null;
+    if (e.status !== 'approved') return { event: e, changed: false };
+    const next = { ...e, status: 'published', version: e.version + 1 };
+    this.events.set(id, next);
+    return { event: next, changed: true };
+  }
+  /** Test-only: stands in for the admin approval (AdminStore), which the memory app does not wire. */
+  setStatus(id: string, status: string) { const e = this.events.get(id)!; this.events.set(id, { ...e, status }); }
   async createGate(eventId: string, g: { name: string; capacity: number | null }) {
     if (!this.events.has(eventId)) throw new Error('event missing');
     const item: GateItem = { gateId: randomUUID(), eventId, name: g.name, capacity: g.capacity, status: 'open', inside: 0, entries: 0 };

@@ -6,7 +6,7 @@ import type { CONFLICT_KINDS, CONFLICT_STATUSES, SCAN_RESULTS } from '../types';
 /**
  * Single-table design for the gate flow. Every item has PK/SK (strings).
  *
- *  EVENT#<e>  META              event (ownerSub = Cognito sub of the creator)
+ *  EVENT#<e>  META              event (ownerSub = Cognito sub of the creator); GSI1 (GSI1PK 'EVENTS', GSI1SK createdAt) lists every event
  *  EVENT#<e>  GATE#<g>          gate + live counters (inside, entries)
  *  GATE#<g>   META              pointer gate -> event (lets ownership resolve a gate id alone)
  *  EVENT#<e>  VOL#<g>#<u>         volunteer <u> (Cognito sub) assigned to gate <g>
@@ -28,7 +28,22 @@ export interface EventItem {
   registrationOpensAt?: string | null; registrationClosesAt?: string | null;
   /** Confirmed registrations (seats taken) and waitlist joins. Written only by RegistrationStore, inside its transactions. */
   registered?: number; waitJoins?: number;
+  venueAddress?: string | null; eligibility?: EventEligibility | null;
+  /** Derived from the schedule (earliest start, latest end). */
+  startsAt?: string | null; endsAt?: string | null;
+  schedule?: ScheduleEntry[]; ticketTypes?: TicketTypeEntry[];
+  /** S3 object keys in POSTER_BUCKET. */
+  posterKey?: string | null; bannerKey?: string | null;
+  cancelReason?: string;
 }
+export interface EventEligibility { departments?: string[]; yearsOfStudy?: number[]; notes?: string }
+export interface ScheduleEntry { title: string; startsAt: string; endsAt: string; venue?: string }
+export interface TicketTypeEntry { id: string; name: string; capacity: number; priceMinor: number; eligibility?: EventEligibility }
+/** Fields an organiser may edit with `updateEvent`. */
+export type EventPatch = Partial<Pick<EventItem, 'title' | 'description' | 'category' | 'venueName' | 'venueAddress' | 'capacity' | 'registrationOpensAt'
+  | 'registrationClosesAt' | 'eligibility' | 'schedule' | 'ticketTypes' | 'startsAt' | 'endsAt' | 'posterKey' | 'bannerKey'>>;
+/** Statuses in which an event can no longer change. */
+export const FINAL_EVENT_STATUSES = ['cancelled', 'completed'];
 /** `ticketTypeIds` absent or empty = the gate admits every ticket type. */
 export interface GateItem { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed'; inside: number; entries: number; ticketTypeIds?: string[] }
 /** Public-safe by construction: no email, no ticket id beyond the holder's own record. */
@@ -94,18 +109,72 @@ export class GateFlowStore {
   // ---- events and gates
   async createEvent(e: Omit<EventItem, 'eventId' | 'createdAt' | 'status' | 'version'>): Promise<EventItem> {
     const item: EventItem = { ...e, eventId: randomUUID(), createdAt: new Date().toISOString(), status: 'draft', version: 1 };
-    await this.db.send(new PutCommand({ TableName: this.table, Item: { PK: ev(item.eventId), SK: 'META', ...item }, ConditionExpression: 'attribute_not_exists(PK)' }));
+    await this.db.send(new PutCommand({
+      TableName: this.table, Item: { PK: ev(item.eventId), SK: 'META', GSI1PK: 'EVENTS', GSI1SK: `${item.createdAt}#${item.eventId}`, ...item }, ConditionExpression: 'attribute_not_exists(PK)',
+    }));
     return item;
   }
   getEvent(eventId: string) { return this.get<EventItem>(ev(eventId), 'META'); }
-  /** draft|approved -> published, once. Publishing a published event changes nothing. Null if the event does not exist. */
+  /** Every event, newest first. GSI reads are eventually consistent, so an event created a moment ago may be missing. */
+  async listEvents(): Promise<EventItem[]> {
+    const out: EventItem[] = [];
+    let ExclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const r = await this.db.send(new QueryCommand({
+        TableName: this.table, IndexName: 'GSI1', ExclusiveStartKey, ScanIndexForward: false,
+        KeyConditionExpression: 'GSI1PK = :k', ExpressionAttributeValues: { ':k': 'EVENTS' },
+      }));
+      out.push(...((r.Items ?? []) as EventItem[]));
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return out;
+  }
+  /**
+   * Applies `patch` and bumps the version. `expectedVersion` (when given) must match the stored version: 'stale' otherwise.
+   * 'final' when the event is cancelled or completed, 'missing' when it does not exist.
+   */
+  async updateEvent(eventId: string, patch: EventPatch, expectedVersion?: number): Promise<EventItem | 'missing' | 'stale' | 'final'> {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    const names: Record<string, string> = { '#s': 'status' }, values: Record<string, unknown> = { ':one': 1, ':c': 'cancelled', ':d': 'completed' };
+    entries.forEach(([k, v], i) => { names[`#f${i}`] = k; values[`:v${i}`] = v; });
+    let cond = 'attribute_exists(PK) AND NOT #s IN (:c, :d)';
+    if (expectedVersion !== undefined) { cond += ' AND version = :ev'; values[':ev'] = expectedVersion; }
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: 'META' }, ReturnValues: 'ALL_NEW', ConditionExpression: cond,
+        UpdateExpression: `${entries.length ? `SET ${entries.map((_, i) => `#f${i} = :v${i}`).join(', ')} ` : ''}ADD version :one`,
+        ExpressionAttributeNames: names, ExpressionAttributeValues: values,
+      }));
+      return out.Attributes as EventItem;
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      const current = await this.getEvent(eventId);
+      if (!current) return 'missing';
+      return FINAL_EVENT_STATUSES.includes(current.status) ? 'final' : 'stale';
+    }
+  }
+  /** published -> cancelled (EVENT_TRANSITIONS). 'conflict' from any other status. */
+  async cancelEvent(eventId: string, reason: string): Promise<EventItem | 'missing' | 'conflict'> {
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: 'META' }, ReturnValues: 'ALL_NEW',
+        ConditionExpression: 'attribute_exists(PK) AND #s = :pub', UpdateExpression: 'SET #s = :c, cancelReason = :r ADD version :one',
+        ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':pub': 'published', ':c': 'cancelled', ':r': reason, ':one': 1 },
+      }));
+      return out.Attributes as EventItem;
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      return (await this.getEvent(eventId)) ? 'conflict' : 'missing';
+    }
+  }
+  /** approved -> published, once. Publishing a published event changes nothing. Null if the event does not exist. */
   async publishEvent(eventId: string): Promise<{ event: EventItem; changed: boolean } | null> {
     try {
       const out = await this.db.send(new UpdateCommand({
         TableName: this.table, Key: { PK: ev(eventId), SK: 'META' }, ReturnValues: 'ALL_NEW',
-        ConditionExpression: 'attribute_exists(PK) AND #s IN (:draft, :approved)',
+        ConditionExpression: 'attribute_exists(PK) AND #s = :approved',
         UpdateExpression: 'SET #s = :pub ADD version :one',
-        ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':draft': 'draft', ':approved': 'approved', ':pub': 'published', ':one': 1 },
+        ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':approved': 'approved', ':pub': 'published', ':one': 1 },
       }));
       return { event: out.Attributes as EventItem, changed: true };
     } catch (e) {

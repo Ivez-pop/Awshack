@@ -30,7 +30,7 @@ const onSubmit = (submit: (f: HTMLFormElement) => Promise<void>) => (e: React.Fo
 function useStartSession() {
   const { setSession } = useAuth();
   const navigate = useNavigate();
-  const from = (useLocation().state as { from?: string } | null)?.from ?? '/profile';
+  const from = (useLocation().state as { from?: string } | null)?.from ?? '/events';
   return (s: Session) => { setAccessToken(s.accessToken); setSession(s); navigate(from, { replace: true }); };
 }
 

@@ -13,7 +13,7 @@ export const eventsModule = defineModule({
     { name: 'create', method: 'POST', path: '/v1/events', summary: 'Create a draft event', auth: { roles: ['organizer'] }, body: v.CreateEventBody, response: { schema: v.EventSchema } },
     { name: 'list', method: 'GET', path: '/v1/events', summary: 'Discover published events (search + filters)', auth: 'public', query: v.ListEventsQuery, response: { schema: v.EventSchema, list: true } },
     { name: 'listManaged', method: 'GET', path: '/v1/events/managed', summary: 'Events I can manage (any status)', auth: owner, response: { schema: v.EventSchema, list: true } },
-    { name: 'get', method: 'GET', path: '/v1/events/{eventId}', summary: 'Get an event (unpublished events visible to managers only)', auth: 'public', response: { schema: v.EventSchema } },
+    { name: 'get', method: 'GET', path: '/v1/events/{eventId}', summary: 'Get an event (unpublished events visible to managers only)', auth: 'public', response: { schema: v.EventDetailSchema } },
     { name: 'update', method: 'PATCH', path: '/v1/events/{eventId}', summary: 'Edit an event (optimistic concurrency via expectedVersion)', auth: owner, ownership: own, body: v.UpdateEventBody, response: { status: 200, schema: v.EventSchema } },
     { name: 'submitForApproval', method: 'POST', path: '/v1/events/{eventId}/submit', summary: 'Submit a draft for admin approval', auth: owner, ownership: own, response: { status: 200, schema: v.EventSchema } },
     { name: 'publish', method: 'POST', path: '/v1/events/{eventId}/publish', summary: 'Publish an approved event', auth: owner, ownership: own, response: { status: 200, schema: v.EventSchema } },

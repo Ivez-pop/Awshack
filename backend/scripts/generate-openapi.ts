@@ -11,9 +11,10 @@ import { GATE_FLOW_OPERATION_IDS } from '../src/modules/gates/gate-flow';
 import { REGISTRATION_OPERATION_IDS } from '../src/modules/ticketing/registration-flow';
 import { ADMIN_OPERATION_IDS } from '../src/modules/administration/admin-flow';
 import { ANALYTICS_OPERATION_IDS } from '../src/modules/analytics';
+import { EVENTS_OPERATION_IDS } from '../src/modules/events/events-flow';
 import { modules } from '../src/modules';
 
-const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS, ...REGISTRATION_OPERATION_IDS, ...ADMIN_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS]);
+const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS, ...REGISTRATION_OPERATION_IDS, ...ADMIN_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS, ...EVENTS_OPERATION_IDS]);
 
 const schemaOf = (s: z.ZodType, io: 'input' | 'output') => {
   const { $schema: _omit, ...json } = z.toJSONSchema(s, { io, unrepresentable: 'any' }) as Record<string, unknown>;

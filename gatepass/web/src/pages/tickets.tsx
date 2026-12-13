@@ -8,6 +8,8 @@ import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
 import { registrationApi } from '../api/registrations';
 import { useAsync } from '../api/use-async';
+import { useAuth } from '../auth/auth-context';
+import { when } from './discover';
 
 const reg = registrationApi(api);
 const flow = gateFlowApi(api);
@@ -15,6 +17,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : 'Request faile
 
 export function EventPage() {
   const { eventId = '' } = useParams();
+  const { session } = useAuth();
   const load = useCallback((signal: AbortSignal) => reg.getEvent(eventId, signal), [eventId]);
   const { state } = useAsync(load);
   const [result, setResult] = useState<z.infer<typeof RegistrationSchema> | null>(null);
@@ -27,13 +30,31 @@ export function EventPage() {
   if (state.status === 'loading') return <LoadingState />;
   if (state.status === 'error') return <ErrorState title="Could not load the event" message={state.error.message} />;
   const e = state.data;
+  const elig = e.eligibility;
   return (
     <div>
+      {e.posterUrl && <img className="cep-poster" src={e.posterUrl} alt={`${e.title} poster`} />}
+      <p className="cep-eyebrow">{e.category}</p>
       <h1>{e.title}</h1>
-      <p>{e.description}</p>
-      {e.venueName && <p>Venue: {e.venueName}</p>}
+      <p><strong>{when(e)}</strong>{e.venueName && <> · {e.venueName}</>}{e.venueAddress && <>, {e.venueAddress}</>}</p>
+      {e.status === 'cancelled' && <ErrorState title="This event was cancelled" message="Registrations are closed and tickets are no longer valid." />}
+      <p style={{ whiteSpace: 'pre-line' }}>{e.description}</p>
+      {e.schedule.length > 0 && (
+        <Card title="Schedule">
+          <ul>{e.schedule.map((s, i) => <li key={i}><strong>{s.title}</strong> · {when(s)}{s.venue ? ` · ${s.venue}` : ''}</li>)}</ul>
+        </Card>
+      )}
+      {(e.ticketTypes.length > 0 || elig) && (
+        <Card title="Tickets and eligibility">
+          {e.ticketTypes.length > 0 && <ul>{e.ticketTypes.map((t) => <li key={t.id}>{t.name} · {t.capacity} seats{t.priceMinor ? ` · ${(t.priceMinor / 100).toFixed(2)}` : ' · free'}</li>)}</ul>}
+          {elig?.departments?.length ? <p>Departments: {elig.departments.join(', ')}</p> : null}
+          {elig?.yearsOfStudy?.length ? <p>Years of study: {elig.yearsOfStudy.join(', ')}</p> : null}
+          {elig?.notes && <p>{elig.notes}</p>}
+        </Card>
+      )}
       {e.registrationClosesAt && <p>Registration closes {new Date(e.registrationClosesAt).toLocaleString()}</p>}
-      {!result && <Button type="button" disabled={pending} onClick={() => void register()}>{pending ? 'Registering…' : 'Register'}</Button>}
+      {e.status === 'published' && !session && <p><Link className="cep-btn cep-btn-primary" to="/login" state={{ from: `/events/${eventId}` }}>Sign in to register</Link></p>}
+      {e.status === 'published' && session && !result && <Button type="button" disabled={pending} onClick={() => void register()}>{pending ? 'Registering…' : 'Register'}</Button>}
       {error && <ErrorState title="Could not register" message={error} />}
       {result?.status === 'confirmed' && <p role="status">You are registered. Your ticket was emailed and is under <Link to="/tickets">My tickets</Link>.</p>}
       {result?.status === 'waitlisted' && <p role="status">The event is full. You are number {result.waitlistPosition} on the waitlist; your ticket is issued automatically if a seat opens. See <Link to="/tickets">My tickets</Link>.</p>}
@@ -74,11 +95,11 @@ export function MyTicketsPage() {
     <div>
       <h1>My tickets</h1>
       {error && <ErrorState title="Could not cancel" message={error} />}
-      {live.length === 0 && <EmptyState title="No registrations yet" hint="Open an event link from an organiser to register." />}
+      {live.length === 0 && <EmptyState title="No registrations yet" hint="Browse upcoming events to find one to join." />}
       {tickets.map((t) => <Ticket key={t.id} t={t} />)}
       {live.map((r) => (
         <p key={r.id}>
-          Event <code>{r.eventId}</code> · {r.status === 'waitlisted' ? `waitlisted (position ${r.waitlistPosition ?? '?'})` : r.status}{' '}
+          <Link to={`/events/${r.eventId}`}>Event</Link> · {r.status === 'waitlisted' ? `waitlisted (position ${r.waitlistPosition ?? '?'})` : r.status}{' '}
           <Button variant="ghost" type="button" onClick={() => void cancel(r.id)}>Cancel registration</Button>
         </p>
       ))}
