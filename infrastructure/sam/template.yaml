@@ -220,8 +220,12 @@ Resources:
           Statement:
             - Sid: GateFlowTableAccess
               Effect: Allow
-              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
+              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
               Resource: !GetAtt GateFlowTable.Arn
+            - Sid: ReadRegistrantEmail
+              Effect: Allow
+              Action: ['cognito-idp:AdminGetUser']
+              Resource: !GetAtt UserPool.Arn
             - Sid: SignAndReadPublicKeyOnly
               Effect: Allow
               Action: ['kms:Sign', 'kms:GetPublicKey']

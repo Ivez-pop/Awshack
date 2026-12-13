@@ -22,6 +22,10 @@ export type Direction = 'entry' | 'exit';
 export interface EventItem {
   eventId: string; ownerSub: string; title: string; description: string; category: string;
   venueName: string | null; capacity: number | null; createdAt: string; status: string; version: number;
+  /** Registration window; absent on events created before registration existed (= always open while published). */
+  registrationOpensAt?: string | null; registrationClosesAt?: string | null;
+  /** Confirmed registrations (seats taken) and waitlist joins. Written only by RegistrationStore, inside its transactions. */
+  registered?: number; waitJoins?: number;
 }
 export interface GateItem { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed'; inside: number; entries: number }
 export interface TicketItem {
@@ -29,6 +33,8 @@ export interface TicketItem {
   expiresAt: string; emailStatus: 'pending' | 'sent' | 'failed'; enteredAt?: string; exitedAt?: string; entryGateId?: string; entryScanId?: string;
   /** Set once by revokeTicket. A revoked ticket cannot enter; leaving is still recorded so the headcount stays true. */
   revoked?: boolean; revokedAt?: string; revokedReason?: string; revokedBy?: string;
+  /** Self-registered tickets only (see RegistrationStore). */
+  registrationId?: string; userId?: string; homeGateId?: string | null; qrToken?: string;
 }
 export interface ScanRecord {
   scanId: string; eventId: string; gateId: string; deviceId: string | null; ticketId: string | null; direction: Direction;
@@ -87,6 +93,22 @@ export class GateFlowStore {
     return item;
   }
   getEvent(eventId: string) { return this.get<EventItem>(ev(eventId), 'META'); }
+  /** draft|approved -> published, once. Publishing a published event changes nothing. Null if the event does not exist. */
+  async publishEvent(eventId: string): Promise<{ event: EventItem; changed: boolean } | null> {
+    try {
+      const out = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { PK: ev(eventId), SK: 'META' }, ReturnValues: 'ALL_NEW',
+        ConditionExpression: 'attribute_exists(PK) AND #s IN (:draft, :approved)',
+        UpdateExpression: 'SET #s = :pub ADD version :one',
+        ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':draft': 'draft', ':approved': 'approved', ':pub': 'published', ':one': 1 },
+      }));
+      return { event: out.Attributes as EventItem, changed: true };
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+      const current = await this.getEvent(eventId);
+      return current ? { event: current, changed: false } : null;
+    }
+  }
 
   async createGate(eventId: string, g: { name: string; capacity: number | null }): Promise<GateItem> {
     const item: GateItem = { gateId: randomUUID(), eventId, name: g.name, capacity: g.capacity, status: 'open', inside: 0, entries: 0 };

@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { REGISTRATION_STATUSES, TICKET_STATUSES } from '../../shared/types';
 import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation';
 
-export const RegisterForEventBody = z.object({ ticketTypeId: IdSchema });
+/** This deployment has one implicit ticket type; omit the field (or send GENERAL_TICKET_TYPE_ID). */
+export const GENERAL_TICKET_TYPE_ID = '00000000-0000-4000-8000-000000000000';
+export const RegisterForEventBody = z.object({ ticketTypeId: IdSchema.optional() });
 export const RegistrationSchema = z.object({
   id: IdSchema, eventId: IdSchema, ticketTypeId: IdSchema,
   status: z.enum(REGISTRATION_STATUSES),
@@ -15,6 +17,8 @@ export const TicketSchema = z.object({
   status: z.enum(TICKET_STATUSES),
   expiresAt: IsoDateTime,
   qrToken: z.string(), // signed token, see packages/shared/src/ticket-token.ts
+  eventTitle: z.string().optional(),
+  homeGate: z.object({ id: IdSchema, name: z.string() }).nullable().optional(), // gate the holder is directed to; null until the event has gates
 });
 export const RevokeTicketBody = z.object({ reason: z.string().trim().min(3).max(500) });
 export const ListRegistrationsQuery = PaginationQuery.extend({ status: z.enum(REGISTRATION_STATUSES).optional() });

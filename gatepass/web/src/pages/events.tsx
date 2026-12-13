@@ -7,12 +7,14 @@ import { CreateGateBody, HeadcountSchema, ManualAttendanceBody } from '@contract
 import type { ParticipantImportReport } from '@contracts/modules/events/schemas';
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
+import { registrationApi } from '../api/registrations';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
 import { rememberEvent } from '../recent-events';
 
 const flow = gateFlowApi(api);
+const registrations = registrationApi(api);
 
 export function EventCreatePage() {
   const navigate = useNavigate();
@@ -39,6 +41,7 @@ export function EventWorkspacePage() {
     <div>
       <h1>Event</h1>
       <p><code>{eventId}</code></p>
+      <Publish eventId={eventId} />
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
       <ManualAttendance eventId={eventId} />
@@ -46,6 +49,26 @@ export function EventWorkspacePage() {
       <AuditLog eventId={eventId} />
       <Participants eventId={eventId} />
     </div>
+  );
+}
+
+function Publish({ eventId }: { eventId: string }) {
+  const load = useCallback((signal: AbortSignal) => registrations.getEvent(eventId, signal), [eventId]);
+  const { state, reload } = useAsync(load);
+  const [error, setError] = useState<string | null>(null);
+  async function publish() {
+    setError(null);
+    try { await registrations.publishEvent(eventId); reload(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); }
+  }
+  return (
+    <Card title="Registration">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load event" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && (state.data.status === 'published'
+        ? <p>Published. Share <code>{`${window.location.origin}/events/${eventId}`}</code> so people can register.</p>
+        : <><p>Status: {state.data.status}. Attendees can register only once the event is published.</p><Button type="button" onClick={() => void publish()}>Publish event</Button></>)}
+      {error && <ErrorState title="Could not publish" message={error} />}
+    </Card>
   );
 }
 

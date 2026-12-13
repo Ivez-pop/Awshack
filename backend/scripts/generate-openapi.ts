@@ -8,9 +8,10 @@ import { pathParamNames, pathParamSchema } from '../src/shared';
 import { ErrorCodes } from '../src/shared/validation';
 import { domainHandlers, platformHandlers } from '../src/modules/handlers';
 import { GATE_FLOW_OPERATION_IDS } from '../src/modules/gates/gate-flow';
+import { REGISTRATION_OPERATION_IDS } from '../src/modules/ticketing/registration-flow';
 import { modules } from '../src/modules';
 
-const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS]);
+const implemented = new Set([...Object.keys({ ...domainHandlers, ...platformHandlers([]) }), ...GATE_FLOW_OPERATION_IDS, ...REGISTRATION_OPERATION_IDS]);
 
 const schemaOf = (s: z.ZodType, io: 'input' | 'output') => {
   const { $schema: _omit, ...json } = z.toJSONSchema(s, { io, unrepresentable: 'any' }) as Record<string, unknown>;

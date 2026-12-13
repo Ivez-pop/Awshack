@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Role } from '@contracts/shared/types';
 import { ForgotPasswordPage, LoginPage, SignUpPage, VerifyPage } from './pages/auth';
 import { ProfilePage } from './pages/profile';
+import { EventPage, MyTicketsPage } from './pages/tickets';
 import { EventCreatePage, EventWorkspacePage } from './pages/events';
 
 export interface AppRoute {
@@ -22,6 +23,8 @@ export const appRoutes: readonly AppRoute[] = [
   { path: '/verify', element: <VerifyPage />, access: 'public' },
   { path: '/forgot-password', element: <ForgotPasswordPage />, access: 'public' },
   { path: '/profile', element: <ProfilePage />, access: 'any', nav: 'Profile' },
+  { path: '/events/:eventId', element: <EventPage />, access: 'any' },
+  { path: '/tickets', element: <MyTicketsPage />, access: 'any', nav: 'My tickets' },
   { path: '/organizer/events/new', element: <EventCreatePage />, access: organiser, nav: 'New event' },
   { path: '/organizer/events/:eventId', element: <EventWorkspacePage />, access: organiser },
 ];
