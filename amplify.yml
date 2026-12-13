@@ -1,0 +1,31 @@
+version: 1
+applications:
+  - appRoot: frontend/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm use 22 || nvm install 22
+        build:
+          commands:
+            # npm workspace root is frontend/; the schemas the app imports live in ../backend/src (same checkout)
+            - cd "$(git rev-parse --show-toplevel)/frontend" && npm ci && npm run build -w web
+      artifacts:
+        baseDirectory: dist
+        files: ['**/*']
+      cache:
+        paths: []
+  - appRoot: frontend/scanner
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm use 22 || nvm install 22
+        build:
+          commands:
+            - cd "$(git rev-parse --show-toplevel)/frontend" && npm ci && npm run build -w scanner
+      artifacts:
+        baseDirectory: dist
+        files: ['**/*']
+      cache:
+        paths: []

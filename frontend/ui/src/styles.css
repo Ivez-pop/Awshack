@@ -1,0 +1,11 @@
+:root { --cep-fg:#1b1f24; --cep-bg:#fff; --cep-muted:#5b6570; --cep-accent:#1f5eff; --cep-border:#d6dbe1; --cep-danger:#b42318; }
+body { margin:0; font-family: system-ui, sans-serif; color:var(--cep-fg); background:var(--cep-bg); }
+.cep-btn { padding:.5rem .9rem; border-radius:6px; border:1px solid var(--cep-accent); cursor:pointer; font:inherit; }
+.cep-btn-primary { background:var(--cep-accent); color:#fff; }
+.cep-btn-ghost { background:transparent; color:var(--cep-accent); }
+.cep-card { border:1px solid var(--cep-border); border-radius:8px; padding:1rem; margin:1rem 0; }
+.cep-field { display:flex; flex-direction:column; gap:.25rem; margin-bottom:.75rem; }
+.cep-field input { padding:.5rem; border:1px solid var(--cep-border); border-radius:6px; font:inherit; }
+.cep-error-text { color:var(--cep-danger); margin:0; font-size:.875rem; }
+.cep-state { padding:1rem; color:var(--cep-muted); }
+.cep-state-error { color:var(--cep-danger); }

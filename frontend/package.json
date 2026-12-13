@@ -1,0 +1,29 @@
+{
+  "name": "campus-events-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "workspaces": ["web", "scanner", "ui"],
+  "scripts": {
+    "typecheck": "tsc -p web && tsc -p scanner",
+    "test": "npm run test -w web -w scanner",
+    "build": "npm run build -w web -w scanner",
+    "dev:web": "npm run dev -w web",
+    "dev:scanner": "npm run dev -w scanner"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "qrcode": "^1.5.4",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^4.1.10"
+  }
+}
