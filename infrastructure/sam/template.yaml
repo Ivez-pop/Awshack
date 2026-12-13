@@ -240,9 +240,9 @@ Resources:
               Effect: Allow
               Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query']
               Resource: [!GetAtt GateFlowTable.Arn, !Sub '${GateFlowTable.Arn}/index/GSI1']
-            - Sid: ReadRegistrantEmail
+            - Sid: ReadUsersAndManageRoleGroups
               Effect: Allow
-              Action: ['cognito-idp:AdminGetUser']
+              Action: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser', 'cognito-idp:AdminAddUserToGroup', 'cognito-idp:AdminRemoveUserFromGroup']
               Resource: !GetAtt UserPool.Arn
             - Sid: SignAndReadPublicKeyOnly
               Effect: Allow

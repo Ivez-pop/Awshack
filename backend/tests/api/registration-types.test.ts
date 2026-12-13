@@ -3,6 +3,9 @@ import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { GateFlowStore } from '../../src/shared/aws/store';
 import { RegistrationStore } from '../../src/shared/aws/registrations';
 import { DDB_LOCAL_DIR, startDynamoLocal } from './helpers/ddb-local';
+import { createRegistrationHandlers } from '../../src/modules/ticketing/registration-flow';
+import type { ProfileItem } from '../../src/shared/aws/profiles';
+import type { CryptoKey } from '../../src/shared';
 
 // Registration is DynamoDB-only (transactions with conditional counters), so this runs on DynamoDB Local.
 describe.skipIf(!DDB_LOCAL_DIR)('registration with ticket types (DynamoDB Local)', () => {
@@ -63,5 +66,28 @@ describe.skipIf(!DDB_LOCAL_DIR)('registration with ticket types (DynamoDB Local)
   it('events without ticket types keep working', async () => {
     const eventId = await published(null);
     expect((await join(eventId, 'dave')).kind).toBe('confirmed');
+  });
+
+  it('the registration handler enforces event and ticket-type eligibility from the profile', async () => {
+    const eventId = await published(10);
+    const y4 = { id: '55555555-5555-4555-8555-555555555555', capacity: 5 }, open = { id: '66666666-6666-4666-8666-666666666666', capacity: 5 };
+    await store.updateEvent(eventId, { eligibility: { departments: ['CSE', 'ECE'] }, ticketTypes: [{ ...y4, name: 'Final years', priceMinor: 0, eligibility: { yearsOfStudy: [4] } }, { ...open, name: 'Everyone', priceMinor: 0 }] });
+    const kp = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as unknown as { privateKey: CryptoKey };
+    const profiles: Record<string, ProfileItem> = {
+      ann: { department: 'cse', yearOfStudy: 4, enrollmentNo: null }, bo: { department: 'ME', yearOfStudy: 4, enrollmentNo: null }, cy: { department: 'ECE', yearOfStudy: 2, enrollmentNo: null },
+    };
+    const h = createRegistrationHandlers({
+      store, registrations: regs, ticketTtlDays: 30, now: () => at,
+      users: { lookup: async (sub) => ({ email: `${sub}@example.edu`, name: sub }) },
+      profiles: { get: async (u) => profiles[u] ?? { department: null, yearOfStudy: null, enrollmentNo: null } },
+      signer: { kid: 'k', sign: async (b) => new Uint8Array(await crypto.subtle.sign('Ed25519', kp.privateKey, b as Uint8Array<ArrayBuffer>)) },
+      mailer: { sendTicket: async () => {} },
+    });
+    const reg = (who: string, ticketTypeId: string) => h['ticketing.register']!({ principal: { kind: 'user', userId: who, roles: ['student'] }, params: { eventId }, body: { ticketTypeId }, query: {} } as never);
+    await expect(reg('ann', y4.id)).resolves.toMatchObject({ status: 'confirmed', ticketTypeId: y4.id }); // department match is case-insensitive
+    await expect(reg('bo', open.id)).rejects.toMatchObject({ code: 'UNPROCESSABLE', message: 'Open to CSE, ECE only.' });
+    await expect(reg('cy', y4.id)).rejects.toMatchObject({ code: 'UNPROCESSABLE', message: 'Open to year 4 students only.' });
+    await expect(reg('cy', open.id)).resolves.toMatchObject({ status: 'confirmed' });
+    await expect(reg('dee', open.id)).rejects.toMatchObject({ message: 'Add your department to your profile to register.' });
   });
 });

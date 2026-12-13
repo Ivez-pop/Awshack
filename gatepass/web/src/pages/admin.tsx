@@ -4,10 +4,13 @@ import { Button, Card, EmptyState, ErrorState, Field, LoadingState } from '@cep/
 import { api } from '../api';
 import { adminApi } from '../api/admin';
 import { eventsApi } from '../api/events';
+import { usersApi } from '../api/users';
 import { useAsync } from '../api/use-async';
 
 const admin = adminApi(api);
 const events = eventsApi(api);
+const users = usersApi(api);
+const ROLES = ['student', 'organizer', 'volunteer', 'faculty', 'admin'] as const;
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 
 /** Runs an admin action, then reloads the card; a rejection or reason is asked for with a prompt. */
@@ -30,6 +33,7 @@ export function AdminPage() {
       <Verifications />
       <Moderation />
       <Reports />
+      <Roles />
       <Suspensions />
       <AuditLog />
     </div>
@@ -146,6 +150,35 @@ function Reports() {
         </tbody></table>
       )}
       {error && <ErrorState title="Could not update the report" message={error} />}
+    </Card>
+  );
+}
+
+/** Roles are Cognito groups; the user sees a change after their next sign-in or token refresh. */
+function Roles() {
+  const { error, busy, run } = useAction(() => {});
+  const [userId, setUserId] = useState('');
+  const [roles, setRoles] = useState<string[] | null>(null);
+  const lookup = () => run(async () => setRoles(await users.roles(userId.trim())));
+  return (
+    <Card title="Roles">
+      <form noValidate onSubmit={(e) => { e.preventDefault(); void lookup(); }}>
+        <Field label="User id" name="roleUser" value={userId} onChange={(e) => { setUserId(e.target.value); setRoles(null); }} autoComplete="off" />
+        <Button type="submit" variant="ghost" disabled={busy || !userId.trim()}>Look up</Button>
+      </form>
+      {roles && (
+        <ul>
+          {ROLES.map((r) => (
+            <li key={r} className="cep-row">
+              <strong>{r}</strong> {roles.includes(r) ? '· has role' : ''}
+              {roles.includes(r)
+                ? <Button type="button" variant="ghost" disabled={busy} onClick={() => void run(async () => setRoles((await users.revokeRole(userId.trim(), r)).roles))}>Remove</Button>
+                : <Button type="button" variant="ghost" disabled={busy} onClick={() => void run(async () => setRoles((await users.grantRole(userId.trim(), r)).roles))}>Grant</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <ErrorState title="Could not update roles" message={error} />}
     </Card>
   );
 }

@@ -4,6 +4,8 @@ import type { Principal } from '../../shared/types';
 import type { EventItem, GateFlowStore, TicketItem } from '../../shared/aws/store';
 import type { NewTicket, RegItem, RegistrationStore } from '../../shared/aws/registrations';
 import type { UserDirectory } from '../../shared/aws/user-directory';
+import type { ProfileStore } from '../../shared/aws/profiles';
+import type { EventEligibility } from '../../shared/aws/store';
 import type { KmsTicketSigner, TicketMailer } from './index';
 import { GENERAL_TICKET_TYPE_ID } from './schemas';
 import { eventDetails, eventView } from '../events/events-flow';
@@ -19,6 +21,8 @@ export interface RegistrationDeps {
   ticketTtlDays: number;
   /** Presigned link for a stored poster key (events-flow assetUrlFor). */
   assetUrl?: (key: string | null | undefined) => string | null;
+  /** Department and year of study for eligibility checks. */
+  profiles: Pick<ProfileStore, 'get'>;
   now?: () => Date;
 }
 
@@ -92,6 +96,18 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
     const at = now();
     if (event.registrationOpensAt && Date.parse(event.registrationOpensAt) > at.getTime()) throw new AppError('CONFLICT', 'Registration has not opened yet.');
     if (event.registrationClosesAt && Date.parse(event.registrationClosesAt) <= at.getTime()) throw new AppError('CONFLICT', 'Registration has closed.');
+    const rules = [event.eligibility, ticketType?.eligibility].filter((x): x is EventEligibility => !!x && !!(x.departments?.length || x.yearsOfStudy?.length));
+    if (rules.length) {
+      const p = await d.profiles.get(u.userId);
+      for (const r of rules) {
+        if (r.departments?.length && !r.departments.some((x) => x.toLowerCase() === p.department?.toLowerCase())) {
+          throw new AppError('UNPROCESSABLE', p.department ? `Open to ${r.departments.join(', ')} only.` : 'Add your department to your profile to register.');
+        }
+        if (r.yearsOfStudy?.length && !(p.yearOfStudy && r.yearsOfStudy.includes(p.yearOfStudy))) {
+          throw new AppError('UNPROCESSABLE', p.yearOfStudy ? `Open to year ${r.yearsOfStudy.join(', ')} students only.` : 'Add your year of study to your profile to register.');
+        }
+      }
+    }
     const me = await d.users.lookup(u.userId); // identity: the verified token's sub only
     const r = await regs.register({ event, userId: u.userId, email: me.email, name: me.name, at, ticket: newTicket(), ...(ticketType ? { ticketType } : {}) });
     if (r.kind === 'email_taken') throw new AppError('CONFLICT', 'This email already holds a ticket for this event.');

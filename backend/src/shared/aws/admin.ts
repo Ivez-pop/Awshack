@@ -1,6 +1,6 @@
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../errors';
 import type { AUDIT_CATEGORIES, REPORT_STATUSES, REPORT_TARGET_TYPES } from '../types';
@@ -52,6 +52,9 @@ export class AdminStore {
     const item: AuditItem = { id, category: 'admin', action: a.action, actorUserId: a.actorUserId, targetType: a.targetType, targetId: a.targetId, createdAt: a.at, ...(a.metadata ? { metadata: a.metadata } : {}) };
     return { Put: { TableName: this.table, Item: { PK: ADMIN, SK: `AUDIT#${a.at}#${id}`, ...item }, ConditionExpression: 'attribute_not_exists(PK)' } };
   }
+
+  /** Audit-only record for actions whose effect lives outside this table (Cognito group changes). */
+  async recordAudit(a: NewAudit) { await this.db.send(new PutCommand(this.audit(a).Put)); }
 
   /** The cursor is a DynamoDB key supplied by the client, so it is only accepted if it points inside the partition and prefix being listed. */
   private async page<T>(PK: string, prefix: string, o: { limit: number; cursor?: string; newestFirst?: boolean; filter?: (i: T) => boolean; from?: string; to?: string }): Promise<Page<T>> {

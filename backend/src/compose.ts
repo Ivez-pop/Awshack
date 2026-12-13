@@ -18,6 +18,8 @@ import { CognitoUserDirectory } from './shared/aws/user-directory';
 import { AdminStore } from './shared/aws/admin';
 import { createAdminHandlers } from './modules/administration/admin-flow';
 import { assetUrlFor, createEventsHandlers } from './modules/events/events-flow';
+import { createAuthHandlers } from './modules/auth/auth-flow';
+import { ProfileStore } from './shared/aws/profiles';
 
 /**
  * Composition root: builds adapters from configuration. Without the AWS settings it returns nothing, so the app keeps
@@ -31,6 +33,7 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   const signer = new KmsTicketSigner(new KMSClient({ region: config.AWS_REGION }), kmsKey);
   const admin = new AdminStore(ddb, table);
   const users = new CognitoUserDirectory(new CognitoIdentityProviderClient({ region: config.AWS_REGION }), pool);
+  const profiles = new ProfileStore(ddb, table);
   const assets = config.POSTER_BUCKET && config.AWS_REGION ? { bucket: config.POSTER_BUCKET, region: config.AWS_REGION } : undefined;
   const mailer = new SesTicketMailer(new SESv2Client({ region: config.AWS_REGION }), from);
   return {
@@ -41,9 +44,10 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       ...createRegistrationHandlers({
         store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS,
         registrations: new RegistrationStore(ddb, table),
-        users, assetUrl: assetUrlFor(assets),
+        users, profiles, assetUrl: assetUrlFor(assets),
       }),
       ...createEventsHandlers({ store, assets }),
+      ...createAuthHandlers({ users, profiles, admin }),
       ...createAdminHandlers({ admin, store, users }),
       // Module 9 reads PostgreSQL, so it is only wired where a database is configured (not in the Lambda build).
       ...(db ? createAnalyticsHandlers(new AnalyticsService(new AnalyticsAccess(db), new PgAnalyticsRepository(db))) : {}),
