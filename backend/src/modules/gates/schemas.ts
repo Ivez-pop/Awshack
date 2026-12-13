@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { CONFLICT_KINDS, CONFLICT_STATUSES, GATE_STATUSES, SCAN_DIRECTIONS, SCAN_METHODS, SCAN_RESULTS } from '../../shared/types';
-import { IdSchema, IsoDateTime } from '../../shared/validation';
+import { IdSchema, IsoDateTime, UserIdSchema } from '../../shared/validation';
 
 export const GateSchema = z.object({
   id: IdSchema, eventId: IdSchema, name: z.string(), capacity: z.number().int().nullable(),
-  status: z.enum(GATE_STATUSES), ticketTypeIds: z.array(IdSchema), volunteerIds: z.array(IdSchema),
+  status: z.enum(GATE_STATUSES), ticketTypeIds: z.array(IdSchema), volunteerIds: z.array(UserIdSchema),
 });
 export const CreateGateBody = z.object({ name: z.string().trim().min(1).max(60), capacity: z.number().int().min(1).optional() });
 export const UpdateGateBody = CreateGateBody.partial().extend({ status: z.enum(GATE_STATUSES).optional() });
@@ -50,7 +50,7 @@ export const ScanAuditSchema = z.object({
   scannedAt: IsoDateTime, receivedAt: IsoDateTime,
 });
 export const CertificateSchema = z.object({
-  id: IdSchema, eventId: IdSchema, userId: IdSchema, verificationCode: z.string(), issuedAt: IsoDateTime, downloadUrl: z.url().nullable(),
+  id: IdSchema, eventId: IdSchema, userId: UserIdSchema, verificationCode: z.string(), issuedAt: IsoDateTime, downloadUrl: z.url().nullable(),
 });
 export const IssueCertificatesBody = z.object({ minimumAttendanceMinutes: z.number().int().min(0).default(0) });
 export const DeviceConfigSchema = z.object({ gate: GateSchema, serverTime: IsoDateTime, syncIntervalSeconds: z.number().int() });

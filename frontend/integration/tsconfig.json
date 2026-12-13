@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "baseUrl": ".", "paths": { "@contracts/*": ["../../backend/src/*"], "zod": ["../node_modules/zod"] } },
+  "include": ["test", "vite.config.ts"]
+}

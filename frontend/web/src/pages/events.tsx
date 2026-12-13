@@ -2,19 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Card, EmptyState, ErrorState, Field, LoadingState } from '@cep/ui';
-import { CreateEventBody, EventSchema, ParticipantImportReport, ParticipantSchema } from '@contracts/modules/events/schemas';
-import { CreateGateBody, EnrollmentCodeSchema, GateSchema, HeadcountSchema } from '@contracts/modules/gates/schemas';
+import { CreateEventBody } from '@contracts/modules/events/schemas';
+import { CreateGateBody, HeadcountSchema } from '@contracts/modules/gates/schemas';
+import type { ParticipantImportReport } from '@contracts/modules/events/schemas';
 import { api } from '../api';
+import { gateFlowApi } from '../api/gate-flow';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
 import { rememberEvent } from '../recent-events';
 
-const items = <T extends z.ZodType>(s: T) => z.object({ items: z.array(s) });
+const flow = gateFlowApi(api);
 
 export function EventCreatePage() {
   const navigate = useNavigate();
   const { errors, submitError, pending, submit } = useForm(CreateEventBody, async (body) => {
-    const e = await api.request('POST', '/v1/events', { body, schema: EventSchema });
+    const e = await flow.createEvent(body);
     rememberEvent({ id: e.id, title: e.title });
     navigate(`/organizer/events/${e.id}`);
   });
@@ -47,7 +49,7 @@ function Headcount({ eventId }: { eventId: string }) {
   const [state, setState] = useState<{ data?: z.infer<typeof HeadcountSchema>; error?: string }>({});
   useEffect(() => {
     const ctrl = new AbortController();
-    const poll = () => api.request('GET', `/v1/events/${eventId}/headcount`, { schema: HeadcountSchema, signal: ctrl.signal })
+    const poll = () => flow.headcount(eventId, ctrl.signal)
       .then((data) => setState({ data }), (e: unknown) => { if (!ctrl.signal.aborted) setState((s) => ({ ...s, error: e instanceof Error ? e.message : 'Request failed' })); });
     void poll();
     const t = setInterval(() => void poll(), 3000);
@@ -69,25 +71,25 @@ function Headcount({ eventId }: { eventId: string }) {
 }
 
 function Gates({ eventId }: { eventId: string }) {
-  const load = useCallback((signal: AbortSignal) => api.request('GET', `/v1/events/${eventId}/gates`, { schema: items(GateSchema), signal }), [eventId]);
+  const load = useCallback((signal: AbortSignal) => flow.listGates(eventId, signal), [eventId]);
   const { state, reload } = useAsync(load);
   const [codes, setCodes] = useState<Record<string, { code: string; expiresAt: string }>>({});
   const [codeError, setCodeError] = useState<string | null>(null);
   const { errors, submitError, pending, submit } = useForm(
     z.object({ name: CreateGateBody.shape.name, capacity: z.preprocess((v) => (v === '' || v == null ? undefined : Number(v)), CreateGateBody.shape.capacity) }),
-    async (body) => { await api.request('POST', `/v1/events/${eventId}/gates`, { body, schema: GateSchema }); reload(); },
+    async (body) => { await flow.createGate(eventId, body); reload(); },
   );
   async function enrol(gateId: string) {
     setCodeError(null);
-    try { const c = await api.request('POST', `/v1/gates/${gateId}/device-enrollment-codes`, { schema: EnrollmentCodeSchema }); setCodes((m) => ({ ...m, [gateId]: c })); }
+    try { const c = await flow.createEnrollmentCode(gateId); setCodes((m) => ({ ...m, [gateId]: c })); }
     catch (e) { setCodeError(e instanceof Error ? e.message : 'Request failed'); }
   }
   return (
     <Card title="Gates">
       {state.status === 'loading' && <LoadingState />}
       {state.status === 'error' && <ErrorState title="Could not load gates" message={state.error.message} onRetry={reload} />}
-      {state.status === 'success' && state.data.items.length === 0 && <EmptyState title="No gates yet" />}
-      {state.status === 'success' && state.data.items.map((g) => (
+      {state.status === 'success' && state.data.length === 0 && <EmptyState title="No gates yet" />}
+      {state.status === 'success' && state.data.map((g) => (
         <p key={g.id}>
           <strong>{g.name}</strong> · {g.status}{g.capacity ? ` · capacity ${g.capacity}` : ''}{' '}
           <Button variant="ghost" type="button" onClick={() => void enrol(g.id)}>Device enrolment code</Button>
@@ -108,7 +110,7 @@ function Gates({ eventId }: { eventId: string }) {
 type Report = z.infer<typeof ParticipantImportReport>;
 
 function Participants({ eventId }: { eventId: string }) {
-  const load = useCallback((signal: AbortSignal) => api.request('GET', `/v1/events/${eventId}/participants`, { schema: items(ParticipantSchema), signal }), [eventId]);
+  const load = useCallback((signal: AbortSignal) => flow.listParticipants(eventId, signal), [eventId]);
   const { state, reload } = useAsync(load);
   const [csv, setCsv] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
@@ -120,7 +122,7 @@ function Participants({ eventId }: { eventId: string }) {
     if (!csv) return;
     setBusy(true); setError(null);
     try {
-      const r = await api.request('POST', `/v1/events/${eventId}/participants/import`, { body: { csv, dryRun }, schema: ParticipantImportReport });
+      const r = await flow.importParticipants(eventId, csv, dryRun);
       setReport({ dryRun, r });
       if (!dryRun) { setCsv(null); setFileName(''); reload(); }
     } catch (e) { setError(e instanceof Error ? e.message : 'Import failed'); } finally { setBusy(false); }
@@ -144,10 +146,10 @@ function Participants({ eventId }: { eventId: string }) {
       )}
       {state.status === 'loading' && <LoadingState />}
       {state.status === 'error' && <ErrorState title="Could not load participants" message={state.error.message} onRetry={reload} />}
-      {state.status === 'success' && state.data.items.length === 0 && <EmptyState title="No participants yet" />}
-      {state.status === 'success' && state.data.items.length > 0 && (
+      {state.status === 'success' && state.data.length === 0 && <EmptyState title="No participants yet" />}
+      {state.status === 'success' && state.data.length > 0 && (
         <table><thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead>
-          <tbody>{state.data.items.map((p) => <tr key={p.userId}><td>{p.displayName}</td><td>{p.email}</td><td>{p.status}</td></tr>)}</tbody></table>
+          <tbody>{state.data.map((p) => <tr key={p.userId}><td>{p.displayName}</td><td>{p.email}</td><td>{p.status}</td></tr>)}</tbody></table>
       )}
       <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
     </Card>

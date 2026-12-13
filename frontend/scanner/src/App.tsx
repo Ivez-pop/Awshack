@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, ErrorState, Field, LoadingState } from '@cep/ui';
 import { createScannerApi, enrollDevice, ScannerApiError } from './lib/api';
 import { startCamera } from './lib/camera';
+import { generateDevicePublicKey } from './lib/device-key';
 import { importKeys, ScanEngine } from './lib/engine';
 import type { Disagreement, ScanView } from './lib/engine';
 import { openScannerDb } from './lib/idb';
+import { createRepeatFilter } from './lib/repeat-filter';
 import { IdbLedger, IdbMeta, IdbScanQueue } from './lib/queue';
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:3000';
@@ -35,10 +37,7 @@ function Enroll({ onDone }: { onDone: (d: Device) => void }) {
     const v = Object.fromEntries(new FormData(form)) as { code: string; deviceName: string };
     setBusy(true); setError(null);
     try {
-      // Device keypair for signing sync batches; storing the private half (non-extractable) is not implemented yet.
-      const kp = (await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])) as CryptoKeyPair;
-      const spki = new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey));
-      onDone(await enrollDevice(apiBase, { code: v.code.trim(), deviceName: v.deviceName.trim(), devicePublicKey: btoa(String.fromCharCode(...spki)) }));
+      onDone(await enrollDevice(apiBase, { code: v.code.trim(), deviceName: v.deviceName.trim(), devicePublicKey: await generateDevicePublicKey() }));
     } catch (e) { setError(e instanceof Error ? e.message : 'Enrolment failed'); } finally { setBusy(false); }
   }
   return (
@@ -61,22 +60,23 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
   const [camError, setCamError] = useState<string | null>(null);
   const [keys, setKeys] = useState<Keys[]>(ctx.keys);
   const video = useRef<HTMLVideoElement>(null);
-  const recent = useRef(new Map<string, number>());
+  const repeat = useRef(createRepeatFilter());
   const dirRef = useRef(direction);
   dirRef.current = direction;
 
+  // Keys live in a ref so a key refresh never rebuilds the engine (that changed sync/onCode and restarted the camera).
+  const cryptoKeys = useRef<Record<string, CryptoKey>>({});
+  useEffect(() => { void importKeys(keys).then((k) => { cryptoKeys.current = k; }); }, [keys]);
   const engine = useMemo(() => {
     const api = createScannerApi(apiBase, () => device.deviceToken);
-    let cryptoKeys: Record<string, CryptoKey> = {};
-    void importKeys(keys).then((k) => { cryptoKeys = k; });
-    return { api, e: new ScanEngine({ api, queue: ctx.queue, ledger: ctx.ledger, eventId: device.eventId, keys: () => cryptoKeys }) };
-  }, [device, ctx, keys]);
+    return { api, e: new ScanEngine({ api, queue: ctx.queue, ledger: ctx.ledger, eventId: device.eventId, keys: () => cryptoKeys.current }) };
+  }, [device, ctx]);
 
   const refresh = useCallback(async () => setPending(await ctx.queue.count()), [ctx.queue]);
   const sync = useCallback(async () => {
     try {
       const fresh = await engine.api.fetchKeys(device.eventId).catch(() => null);
-      if (fresh) { await ctx.meta.set('keys', fresh); setKeys(fresh); }
+      if (fresh) { await ctx.meta.set('keys', fresh); setKeys((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh)); }
       const r = await engine.e.sync();
       setOnline(!r.offline);
       if (r.disagreements.length) setNotes((n) => [...r.disagreements.map((d: Disagreement) => `Scan ${d.scanId.slice(0, 8)}: device said ${d.local}, server says ${d.server}`), ...n].slice(0, 20));
@@ -85,9 +85,8 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
   }, [engine, device.eventId, ctx.meta, refresh]);
 
   const onCode = useCallback(async (code: string) => {
+    if (!repeat.current(code)) return; // the camera sees the same code many times a second; ignored reads touch neither the API nor the queue
     const now = Date.now();
-    if ((recent.current.get(code) ?? 0) > now - 3000) return; // the camera sees the same code many times a second
-    recent.current.set(code, now);
     try {
       const r = await engine.e.scan(code, dirRef.current);
       setLast('error' in r ? null : { ...r, at: now });
@@ -103,12 +102,15 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
     const t = setInterval(() => { if (navigator.onLine) void sync(); }, 30_000);
     return () => { removeEventListener('online', up); removeEventListener('offline', down); clearInterval(t); };
   }, [sync]);
+  // Start the camera once per mounted screen. The latest onCode is read through a ref so re-renders never restart the stream.
+  const onCodeRef = useRef(onCode);
+  onCodeRef.current = onCode;
   useEffect(() => {
     let stop: (() => void) | undefined;
     let cancelled = false;
-    void startCamera(video.current!, (c) => void onCode(c)).then((r) => { if ('error' in r) setCamError(r.error); else if (cancelled) r.stop(); else stop = r.stop; });
+    void startCamera(video.current!, (c) => void onCodeRef.current(c)).then((r) => { if ('error' in r) setCamError(r.error); else if (cancelled) r.stop(); else stop = r.stop; });
     return () => { cancelled = true; stop?.(); };
-  }, [onCode]);
+  }, []);
 
   return (
     <div>

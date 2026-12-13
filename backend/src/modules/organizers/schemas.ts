@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ORGANIZER_VERIFICATION_STATUSES } from '../../shared/types';
-import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation';
+import { IdSchema, IsoDateTime, PaginationQuery, UserIdSchema } from '../../shared/validation';
 
 export const OrganizerSchema = z.object({
   id: IdSchema,
@@ -22,7 +22,7 @@ export const ListOrganizersQuery = PaginationQuery.extend({ q: z.string().max(10
 export const LogoUploadBody = z.object({ contentType: z.enum(['image/jpeg', 'image/png']), sizeBytes: z.number().int().positive().max(2_000_000) });
 export const VerificationRequestBody = z.object({ evidenceUploadId: IdSchema.optional(), note: z.string().max(1000).optional() });
 export const FollowPreferencesBody = z.object({ notifyEmail: z.boolean().optional(), notifyInApp: z.boolean().optional() });
-export const FollowerSchema = z.object({ userId: IdSchema, displayName: z.string(), followedAt: IsoDateTime });
+export const FollowerSchema = z.object({ userId: UserIdSchema, displayName: z.string(), followedAt: IsoDateTime });
 export const FollowingSchema = z.object({ organizer: OrganizerSchema, followedAt: IsoDateTime, notifyEmail: z.boolean(), notifyInApp: z.boolean() });
 export const FollowerStats = z.object({
   total: z.number().int(), gainedLast30Days: z.number().int(), lostLast30Days: z.number().int(),

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const IdSchema = z.uuid();
+/** Cognito `sub` values are 8-4-4-4-12 hex but not RFC 4122 UUIDs (the variant nibble can be 0-7), so z.uuid() rejects them. */
+export const UserIdSchema = z.guid();
 export const IsoDateTime = z.iso.datetime({ offset: true });
 export const IsoDate = z.iso.date();
 

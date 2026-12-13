@@ -47,5 +47,6 @@ export async function startCamera(video: HTMLVideoElement, onCode: (code: string
       }
     } catch { /* a bad frame is not fatal */ } finally { busy = false; }
   }, 125);
-  return { stop: () => { clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+  // Only clear the element if it still shows this stream: an overlapping newer start must not be blanked by an older stop.
+  return { stop: () => { clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); if (video.srcObject === stream) video.srcObject = null; } };
 }

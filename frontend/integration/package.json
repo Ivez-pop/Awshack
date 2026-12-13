@@ -1,0 +1,5 @@
+{
+  "name": "@cep/integration", "version": "0.0.0", "private": true, "type": "module",
+  "scripts": { "test": "vitest run" },
+  "dependencies": { "zod": "^4.6.7" }
+}

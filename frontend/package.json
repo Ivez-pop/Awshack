@@ -3,11 +3,18 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": ">=22" },
-  "workspaces": ["web", "scanner", "ui"],
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "web",
+    "scanner",
+    "ui",
+    "integration"
+  ],
   "scripts": {
-    "typecheck": "tsc -p web && tsc -p scanner",
-    "test": "npm run test -w web -w scanner",
+    "typecheck": "tsc -p web && tsc -p scanner && tsc -p integration",
+    "test": "npm run test -w web -w scanner -w integration",
     "build": "npm run build -w web -w scanner",
     "dev:web": "npm run dev -w web",
     "dev:scanner": "npm run dev -w scanner"

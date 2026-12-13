@@ -7,5 +7,5 @@ export default defineConfig({
   resolve: { alias: { '@contracts': fileURLToPath(new URL('../../backend/src', import.meta.url)) }, dedupe: ['zod'] },
   server: { port: 5174 },
   // WebCrypto Ed25519 is available in Node, so the node environment is enough for these tests.
-  test: { name: 'scanner', environment: 'node', include: ['test/**/*.test.ts'] },
+  test: { name: 'scanner', environment: 'node', include: ['test/**/*.test.{ts,tsx}'] },
 });

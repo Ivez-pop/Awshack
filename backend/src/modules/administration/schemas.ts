@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AUDIT_CATEGORIES, REPORT_STATUSES, REPORT_TARGET_TYPES } from '../../shared/types';
-import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation';
+import { IdSchema, IsoDateTime, PaginationQuery, UserIdSchema } from '../../shared/validation';
 
 export const DecisionBody = z.object({ decision: z.enum(['approve', 'reject']), note: z.string().trim().max(1000).optional() })
   .refine((d) => d.decision === 'approve' || (d.note?.length ?? 0) >= 3, { message: 'A note is required when rejecting', path: ['note'] });
@@ -11,12 +11,12 @@ export const FileReportBody = z.object({
   targetType: z.enum(REPORT_TARGET_TYPES), targetId: IdSchema, reason: z.string().trim().min(3).max(2000),
 });
 export const ReportSchema = FileReportBody.extend({
-  id: IdSchema, reporterId: IdSchema, status: z.enum(REPORT_STATUSES), createdAt: IsoDateTime,
+  id: IdSchema, reporterId: UserIdSchema, status: z.enum(REPORT_STATUSES), createdAt: IsoDateTime,
 });
 export const ResolveReportBody = z.object({ resolution: z.enum(['resolved', 'dismissed']), note: z.string().trim().max(1000).optional() });
 export const ListReportsQuery = PaginationQuery.extend({ status: z.enum(REPORT_STATUSES).optional() });
 export const AuditLogQuery = PaginationQuery.extend({
-  category: z.enum(AUDIT_CATEGORIES).optional(), actorId: IdSchema.optional(), from: IsoDateTime.optional(), to: IsoDateTime.optional(),
+  category: z.enum(AUDIT_CATEGORIES).optional(), actorId: UserIdSchema.optional(), from: IsoDateTime.optional(), to: IsoDateTime.optional(),
 });
 export const AuditLogEntry = z.object({
   id: z.string(), category: z.enum(AUDIT_CATEGORIES), action: z.string(), actorUserId: IdSchema.nullable(),

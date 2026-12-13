@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CHAT_MESSAGE_STATUSES, NOTIFICATION_CATEGORIES, NOTIFICATION_CHANNELS, POLL_STATUSES } from '../../shared/types';
-import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation';
+import { IdSchema, IsoDateTime, PaginationQuery, UserIdSchema } from '../../shared/validation';
 
 export const AnnouncementSchema = z.object({
   id: IdSchema, eventId: IdSchema, title: z.string(), body: z.string(), pinned: z.boolean(), createdAt: IsoDateTime,
@@ -20,13 +20,13 @@ export const NotificationPreferencesSchema = z.object({
 });
 
 export const ChatMessageSchema = z.object({
-  id: IdSchema, eventId: IdSchema, userId: IdSchema, displayName: z.string(), body: z.string(),
+  id: IdSchema, eventId: IdSchema, userId: UserIdSchema, displayName: z.string(), body: z.string(),
   status: z.enum(CHAT_MESSAGE_STATUSES), createdAt: IsoDateTime,
 });
 export const PostMessageBody = z.object({ body: z.string().trim().min(1).max(1000) });
 export const ListMessagesQuery = PaginationQuery.extend({ before: IsoDateTime.optional() });
 export const ReportBody = z.object({ reason: z.string().trim().min(3).max(1000) });
-export const MuteUserBody = z.object({ userId: IdSchema, minutes: z.number().int().min(1).max(60 * 24 * 7) });
+export const MuteUserBody = z.object({ userId: UserIdSchema, minutes: z.number().int().min(1).max(60 * 24 * 7) });
 
 export const QuestionSchema = z.object({
   id: IdSchema, body: z.string(), upvotes: z.number().int(), answer: z.string().nullable(), createdAt: IsoDateTime,

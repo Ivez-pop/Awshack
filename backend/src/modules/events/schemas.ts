@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EVENT_STATUSES, POSTER_CONTENT_TYPES, POSTER_KINDS } from '../../shared/types';
-import { IdSchema, IsoDateTime, PaginationQuery } from '../../shared/validation';
+import { IdSchema, IsoDateTime, PaginationQuery, UserIdSchema } from '../../shared/validation';
 
 export const EligibilitySchema = z.object({
   departments: z.array(z.string()).optional(),
@@ -23,7 +23,7 @@ export const ScheduleItemInput = z.object({
 
 export const EventSchema = z.object({
   id: IdSchema,
-  organizerId: IdSchema,
+  organizerId: UserIdSchema,
   title: z.string(),
   description: z.string(),
   category: z.string(),
@@ -69,7 +69,7 @@ export const UpdateEventBody = z.object({
 export const ListEventsQuery = PaginationQuery.extend({
   q: z.string().max(100).optional(),
   category: z.string().max(60).optional(),
-  organizerId: IdSchema.optional(),
+  organizerId: UserIdSchema.optional(),
   from: IsoDateTime.optional(),
   to: IsoDateTime.optional(),
   registrationOpen: z.coerce.boolean().optional(),

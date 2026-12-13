@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { ROLES, USER_STATUSES } from '../../shared/types';
-import { IdSchema, IsoDateTime, PasswordSchema } from '../../shared/validation';
+import { IdSchema, IsoDateTime, PasswordSchema, UserIdSchema } from '../../shared/validation';
 
 const RoleEnum = z.enum(ROLES);
 
 export const UserSummary = z.object({
-  id: IdSchema,
+  id: UserIdSchema,
   email: z.email(),
   displayName: z.string(),
   roles: z.array(RoleEnum),
@@ -45,4 +45,4 @@ export const UpdateProfileBody = z.object({
 export const ProfileSchema = UserSummary.extend({
   department: z.string().nullable(), yearOfStudy: z.number().int().nullable(), enrollmentNo: z.string().nullable(),
 });
-export const RoleParams = z.object({ userId: IdSchema, role: RoleEnum });
+export const RoleParams = z.object({ userId: UserIdSchema, role: RoleEnum });
