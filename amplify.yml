@@ -29,3 +29,18 @@ applications:
         files: ['**/*']
       cache:
         paths: []
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm use 22 || nvm install 22
+        build:
+          commands:
+            # the Eventra landing page; set VITE_APP_URL (and optionally VITE_CONTACT_EMAIL) in the Amplify app's environment
+            - npm ci && npm run build
+      artifacts:
+        baseDirectory: dist
+        files: ['**/*']
+      cache:
+        paths: []

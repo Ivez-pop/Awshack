@@ -10,6 +10,10 @@ function ArrowIcon() {
   );
 }
 
+/** The Eventra web app (events, tickets, organiser tools); the landing page links into it. */
+const APP_URL = ((import.meta.env.VITE_APP_URL as string | undefined) ?? '').replace(/\/$/, '') || 'http://localhost:5173';
+const CONTACT_EMAIL = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) ?? '';
+
 export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatbotOpen, setChatbotOpen] = useState(false);
@@ -93,8 +97,15 @@ export default function App() {
     if (!form) return;
     const ok = form.checkValidity();
     if (ok) {
-      setContactStatus('Thank you. We will reply within two working days.');
-      form.reset();
+      // No contact backend exists: hand the message to the visitor's mail app instead of pretending it was sent.
+      if (CONTACT_EMAIL) {
+        const data = new FormData(form);
+        const body = [...data.entries()].map(([k, v]) => `${k}: ${String(v)}`).join('\n');
+        window.location.href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Hosting an event on Eventra')}&body=${encodeURIComponent(body)}`;
+        setContactStatus('Your email app is opening with this message. Send it there to reach us.');
+      } else {
+        setContactStatus(`Contact by email is not set up yet. To host an event, create an organiser account at ${APP_URL}/signup.`);
+      }
     } else {
       setContactStatus('Please add your name, a valid email and a few words about the project.');
       form.querySelector<HTMLElement>(':invalid')?.focus();
@@ -107,8 +118,7 @@ export default function App() {
     if (!form) return;
     const ok = form.checkValidity();
     if (ok) {
-      setNewsNote('You are in. See you next month.');
-      form.reset();
+      setNewsNote(`Release-note emails are not available yet. Follow organisers in the app (${APP_URL}/organizers) to get event updates.`);
     } else {
       setNewsNote('Please enter a valid email address.');
     }
@@ -128,11 +138,11 @@ export default function App() {
           <ul data-8b-items=":scope > li">
             <li><a className="m-link-2" href="#hero">Home</a></li>
             <li><a className="m-link-2" href="#statement">About</a></li>
-            <li><a className="m-link-2" href="#capabilities">Upcoming Events</a></li>
+            <li><a className="m-link-2" href={`${APP_URL}/events`}>Upcoming Events</a></li>
             <li><a className="m-link-2" href="#work" onClick={(e) => { e.preventDefault(); setChatbotOpen(true); }}>AI Chatbot</a></li>
           </ul>
         </nav>
-        <a className="m-btn nav__cta" href="#contact">
+        <a className="m-btn nav__cta" href={`${APP_URL}/organizer/events/new`}>
           <span className="m-btn__label">Host an event</span>
         </a>
         <button
@@ -171,7 +181,7 @@ export default function App() {
           <ul className="menu__list" data-8b-items=":scope > li">
             <li><a href="#hero" onClick={() => closeMenu(false)}>Home<span className="m-dot" aria-hidden="true" /></a></li>
             <li><a href="#statement" onClick={() => closeMenu(false)}>About<span className="m-dot" aria-hidden="true" /></a></li>
-            <li><a href="#capabilities" onClick={() => closeMenu(false)}>Upcoming Events<span className="m-dot" aria-hidden="true" /></a></li>
+            <li><a href={`${APP_URL}/events`} onClick={() => closeMenu(false)}>Upcoming Events<span className="m-dot" aria-hidden="true" /></a></li>
             <li><a href="#work" onClick={(e) => { e.preventDefault(); closeMenu(false); setChatbotOpen(true); }}>AI Chatbot<span className="m-dot" aria-hidden="true" /></a></li>
           </ul>
           <p className="m-text menu__foot">events@Eventra.edu Â· AWS Serverless &amp; Fastify</p>

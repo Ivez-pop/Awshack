@@ -1,7 +1,7 @@
 # SAM deployment (serverless gate flow)
 
 `template.yaml` defines: HTTP API → one Lambda (Fastify via `@fastify/aws-lambda`) → DynamoDB single table, plus Cognito user pool + groups, an Ed25519 KMS signing key, an SES sender identity, a private S3 bucket and a least-privilege function role.
-**Nothing has been deployed.** Static checks done: `cfn-lint` (no findings), and the Lambda bundle was invoked locally. Not done: `sam validate`/`sam build` (SAM CLI not installed here), any real AWS call.
+**Nothing has been deployed.** Static checks done: `sam validate --lint` (valid), and the Lambda bundle builds and was invoked locally. Not done: `sam build`/`sam deploy` or any real AWS call.
 
 ## Deploy (review, then run yourself)
 
@@ -19,8 +19,13 @@ sam deploy \
   --parameter-overrides \
       CollegeEmailDomains=example.edu \
       "CorsOrigins=https://app.example.edu,https://scanner.example.edu" \
-      SesFromAddress=tickets@example.edu
+      SesFromAddress=tickets@example.edu \
+      BedrockExtractionModelId=<vision model or inference profile id, optional> \
+      BedrockAssistantModelId=<model or inference profile id, optional> \
+      CampusTimezone=Asia/Kolkata
 ```
+
+Enable access to the chosen Bedrock models in the account and region first.
 
 ## After deploying
 
