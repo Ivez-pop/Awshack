@@ -33,7 +33,7 @@ export const assetUrlFor = (assets: EventAssets | undefined) => (key: string | n
 
 /** The API shape of an event (EventSchema). `assetUrl` turns stored poster keys into links. */
 export const eventView = (e: EventItem, assetUrl: (key: string | null | undefined) => string | null = () => null) => ({
-  id: e.eventId, organizerId: e.ownerSub, title: e.title, description: e.description, category: e.category, status: e.status, venueName: e.venueName,
+  id: e.eventId, organizerId: e.organizerId ?? e.ownerSub, title: e.title, description: e.description, category: e.category, status: e.status, venueName: e.venueName,
   startsAt: e.startsAt ?? null, endsAt: e.endsAt ?? null, capacity: e.capacity, registrationOpensAt: e.registrationOpensAt ?? null,
   registrationClosesAt: e.registrationClosesAt ?? null, posterUrl: assetUrl(e.posterKey), bannerUrl: assetUrl(e.bannerKey), version: e.version,
 });
@@ -75,7 +75,7 @@ export function createEventsHandlers(d: EventsDeps): HandlerMap {
     const hits = (await store.listEvents()).filter((e) => e.status === 'published'
       && (!text || `${e.title} ${e.description} ${e.venueName ?? ''}`.toLowerCase().includes(text))
       && (!q.category || e.category.toLowerCase() === q.category.toLowerCase())
-      && (!q.organizerId || e.ownerSub === q.organizerId)
+      && (!q.organizerId || (e.organizerId ?? e.ownerSub) === q.organizerId)
       && (!from || (e.endsAt ?? e.startsAt ?? e.createdAt) >= from)
       && (!to || (e.startsAt ?? e.createdAt) <= to)
       && (q.registrationOpen === undefined || registrationOpen(e, at) === q.registrationOpen));

@@ -80,7 +80,7 @@ function Verifications() {
         <table><thead><tr><th>Organizer</th><th>Submitted</th><th></th></tr></thead><tbody>
           {state.data.map((p) => (
             <tr key={p.id}>
-              <td>{p.subjectName} <code>{p.subjectId.slice(0, 8)}</code></td><td>{new Date(p.submittedAt).toLocaleString()}</td>
+              <td><Link to={`/organizers/${p.subjectId}`}>{p.subjectName}</Link></td><td>{new Date(p.submittedAt).toLocaleString()}</td>
               <td className="cep-row">
                 <Button type="button" disabled={busy} onClick={() => void run(() => admin.decideVerification(p.id, { decision: 'approve' }))}>Verify</Button>
                 <Button type="button" variant="ghost" disabled={busy} onClick={() => { const note = ask('Reason for rejecting'); if (note) void run(() => admin.decideVerification(p.id, { decision: 'reject', note })); }}>Reject</Button>

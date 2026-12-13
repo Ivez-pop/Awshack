@@ -17,10 +17,13 @@ import { RegistrationStore } from './shared/aws/registrations';
 import { CognitoUserDirectory } from './shared/aws/user-directory';
 import { AdminStore } from './shared/aws/admin';
 import { createAdminHandlers } from './modules/administration/admin-flow';
-import { assetUrlFor, createEventsHandlers } from './modules/events/events-flow';
+import { assetUrlFor, createEventsHandlers, eventView } from './modules/events/events-flow';
 import { createAuthHandlers } from './modules/auth/auth-flow';
 import { createDdbAnalyticsHandlers } from './modules/analytics/ddb-flow';
 import { ProfileStore } from './shared/aws/profiles';
+import { OrganizerStore } from './shared/aws/organizer-store';
+import { createS3LogoStorage } from './shared/aws/s3-logos';
+import { createOrganizerHandlers, linkEventsToOrganizer } from './modules/organizers';
 
 /**
  * Composition root: builds adapters from configuration. Without the AWS settings it returns nothing, so the app keeps
@@ -31,6 +34,7 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   if (!table || !pool || !client || !kmsKey || !from) return {};
   const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: config.AWS_REGION }), { marshallOptions: { removeUndefinedValues: true } });
   const store = new GateFlowStore(ddb, table);
+  const organizers = new OrganizerStore(ddb, table);
   const signer = new KmsTicketSigner(new KMSClient({ region: config.AWS_REGION }), kmsKey);
   const admin = new AdminStore(ddb, table);
   const users = new CognitoUserDirectory(new CognitoIdentityProviderClient({ region: config.AWS_REGION }), pool);
@@ -38,11 +42,16 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   const registrations = new RegistrationStore(ddb, table);
   const assets = config.POSTER_BUCKET && config.AWS_REGION ? { bucket: config.POSTER_BUCKET, region: config.AWS_REGION } : undefined;
   const mailer = new SesTicketMailer(new SESv2Client({ region: config.AWS_REGION }), from);
+  const flow = createGateFlowHandlers({ store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS });
+  const organizerHandlers = createOrganizerHandlers({
+    store: organizers, eventStatus: async (id) => (await store.getEvent(id))?.status ?? null,
+    logos: config.POSTER_BUCKET && config.AWS_REGION ? createS3LogoStorage({ bucket: config.POSTER_BUCKET, region: config.AWS_REGION }) : undefined,
+  });
   return {
     auth: createCognitoAuth({ userPoolId: pool, clientId: client, store, suspensions: admin }),
-    ownership: createOwnershipResolver(store),
+    ownership: createOwnershipResolver(store, organizers),
     handlers: {
-      ...createGateFlowHandlers({ store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS }),
+      ...flow,
       ...createRegistrationHandlers({
         store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS,
         registrations,
@@ -55,6 +64,21 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       ...(db
         ? createAnalyticsHandlers(new AnalyticsService(new AnalyticsAccess(db), new PgAnalyticsRepository(db)))
         : createDdbAnalyticsHandlers({ store, registrations, profiles, openReports: async () => (await admin.listReports({ limit: 100, status: 'open' })).items.length })),
+      ...organizerHandlers,
+      // the event also records its organizer, so discovery can filter by it and the event page can link to the profile
+      'events.create': async (ctx) => {
+        const created = (await linkEventsToOrganizer(flow['events.create']!, organizers)(ctx)) as { id: string; organizerId: string };
+        if (created.organizerId === (ctx.principal as { userId: string }).userId) return created; // no organizer profile: nothing to link
+        const e = await store.updateEvent(created.id, { organizerId: created.organizerId });
+        return typeof e === 'string' ? created : eventView(e);
+      },
+      // verification decisions are the only badge grant: keep them in the admin audit log
+      'administration.decideOrganizerVerification': async (ctx) => {
+        const r = await organizerHandlers['administration.decideOrganizerVerification']!(ctx);
+        const p = ctx.principal as { userId: string };
+        await admin.recordAudit({ action: `organizer_verification.${(ctx.body as { decision: string }).decision}`, actorUserId: p.userId, targetType: 'organizer_verification', targetId: ctx.params.verificationId!, at: new Date().toISOString() });
+        return r;
+      },
     },
   };
 }

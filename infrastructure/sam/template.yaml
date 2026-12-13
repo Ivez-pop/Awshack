@@ -257,6 +257,11 @@ Resources:
               Effect: Allow
               Action: ['s3:GetObject', 's3:PutObject']
               Resource: !Sub '${PosterBucket.Arn}/uploads/*'
+            # Organizer logos: the function signs PUT (upload), GET (display) and HEAD (verify the upload) URLs under this prefix only.
+            - Sid: OrganizerLogosPrefixOnly
+              Effect: Allow
+              Action: ['s3:GetObject', 's3:PutObject']
+              Resource: !Sub '${PosterBucket.Arn}/logos/*'
 
   # ---------------------------------------------------------------- alarms
   AlarmTopic:

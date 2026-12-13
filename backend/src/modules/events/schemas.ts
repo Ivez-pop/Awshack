@@ -59,9 +59,16 @@ export const CreateEventBody = z.object({
   registrationOpensAt: IsoDateTime.optional(),
   registrationClosesAt: IsoDateTime.optional(),
   eligibility: EligibilitySchema.optional(),
+  /** Shown on the organizer's public page; the organizer must be one the caller owns (defaults to their only one). */
+  organizerId: IdSchema.optional(),
+  startsAt: IsoDateTime.optional(),
+  endsAt: IsoDateTime.optional(),
 }).refine(
   (e) => !e.registrationOpensAt || !e.registrationClosesAt || Date.parse(e.registrationClosesAt) > Date.parse(e.registrationOpensAt),
   { message: 'registrationClosesAt must be after registrationOpensAt', path: ['registrationClosesAt'] },
+).refine(
+  (e) => !e.startsAt || !e.endsAt || Date.parse(e.endsAt) > Date.parse(e.startsAt),
+  { message: 'endsAt must be after startsAt', path: ['endsAt'] },
 );
 export const UpdateEventBody = z.object({
   title: z.string().trim().min(3).max(200),

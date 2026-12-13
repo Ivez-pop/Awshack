@@ -1,16 +1,18 @@
 import type { Principal } from '../types';
 import type { OwnershipResolver } from '../../middleware/auth';
 import type { GateFlowStore } from './store';
+import type { OrganizerStore } from './organizer-store';
 
 /**
  * Event ownership = the event's `ownerSub` equals the verified token's `sub`. Gates resolve through their event. `gate_ops`/`event_ops` also admit a volunteer assigned to that gate (or any gate of the event).
+ * Organizer ownership = the profile's `ownerSub` equals the token's `sub`.
  * Resources this deployment does not model (registrations, tickets, extractions ...) are denied, never allowed by default.
  */
-export function createOwnershipResolver(store: GateFlowStore): OwnershipResolver {
+export function createOwnershipResolver(store: GateFlowStore, organizers?: Pick<OrganizerStore, 'getOrganizer'>): OwnershipResolver {
   return {
     async canManage(principal: Principal, resource: string, id: string) {
       if (principal.kind !== 'user') return false;
-      if (resource === 'organizer') return id === principal.userId; // an organizer is its owner's Cognito sub in this deployment
+      if (resource === 'organizer') return !!organizers && (await organizers.getOrganizer(id))?.ownerSub === principal.userId;
       let eventId: string | null;
       if (resource === 'gate_ops' || resource === 'event_ops') {
         const gateId = resource === 'gate_ops' ? id : null;

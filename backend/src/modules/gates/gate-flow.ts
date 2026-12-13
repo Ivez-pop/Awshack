@@ -50,7 +50,7 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   const createEvent: Handler = async ({ principal, body }) => {
     const u = user(principal);
     const b = body as Body<typeof CreateEventBody>;
-    const e = await store.createEvent({ ownerSub: u.userId, title: b.title, description: b.description, category: b.category, venueName: b.venueName ?? null, capacity: b.capacity ?? null, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null, venueAddress: b.venueAddress ?? null, eligibility: b.eligibility ?? null });
+    const e = await store.createEvent({ ownerSub: u.userId, title: b.title, description: b.description, category: b.category, venueName: b.venueName ?? null, capacity: b.capacity ?? null, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null, venueAddress: b.venueAddress ?? null, eligibility: b.eligibility ?? null, startsAt: b.startsAt ?? null, endsAt: b.endsAt ?? null });
     return eventView(e);
   };
 

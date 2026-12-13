@@ -26,5 +26,8 @@ Owns tables: organizers, organizer_members, organizer_verifications, organizer_f
 
 ## Status
 
-Specified: all routes in `routes.ts` (HTTP 501 until a handler is registered in `backend/src/modules/handlers.ts`).
-Implemented: only what has tests in `test/`. Everything else is not implemented.
+Implemented (DynamoDB single table, see `shared/aws/organizer-store.ts`; handlers in `handlers.ts`): create/list/get/update profile, logo upload (S3 presigned PUT, png/jpeg, max 2 MB, verified with HEAD before use), verification request, admin decision (`administration.listOrganizerVerifications` / `decideOrganizerVerification`), public upcoming/past events, follow/unfollow/preferences, follower list, follower stats, following list, my organizers.
+
+Rules: profile edits are owner-only (admin is not on those routes); only `administration.decideOrganizerVerification` (admin) changes the badge; follower records never contain an email address.
+
+Not implemented: publishing `organizer.followed` / `organizer.verified` (no event bus yet), per-follow notification fan-out (Module 07 reads the stored preferences), organizer members other than the owner.

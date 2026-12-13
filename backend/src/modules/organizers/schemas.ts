@@ -17,9 +17,18 @@ export const CreateOrganizerBody = z.object({
   description: z.string().trim().max(2000).default(''),
   societyInfo: z.object({ department: z.string().max(100).optional(), facultyAdvisor: z.string().max(100).optional() }).optional(),
 });
-export const UpdateOrganizerBody = CreateOrganizerBody.omit({ slug: true }).partial();
-export const ListOrganizersQuery = PaginationQuery.extend({ q: z.string().max(100).optional(), verifiedOnly: z.coerce.boolean().optional() });
-export const LogoUploadBody = z.object({ contentType: z.enum(['image/jpeg', 'image/png']), sizeBytes: z.number().int().positive().max(2_000_000) });
+/** Written out (not `.partial()`): partial() would re-apply the description default and blank it on a PATCH that omits it. */
+export const UpdateOrganizerBody = z.object({
+  name: CreateOrganizerBody.shape.name.optional(),
+  description: z.string().trim().max(2000).optional(),
+  societyInfo: CreateOrganizerBody.shape.societyInfo,
+  /** Id returned by the logo-upload-url call; the server checks the object really arrived before using it. */
+  logoUploadId: IdSchema.optional(),
+});
+// stringbool: z.coerce.boolean() would turn the string "false" into true.
+export const ListOrganizersQuery = PaginationQuery.extend({ q: z.string().max(100).optional(), verifiedOnly: z.stringbool().optional() });
+export const LOGO_MAX_BYTES = 2_000_000;
+export const LogoUploadBody = z.object({ contentType: z.enum(['image/jpeg', 'image/png']), sizeBytes: z.number().int().positive().max(LOGO_MAX_BYTES) });
 export const VerificationRequestBody = z.object({ evidenceUploadId: IdSchema.optional(), note: z.string().max(1000).optional() });
 export const FollowPreferencesBody = z.object({ notifyEmail: z.boolean().optional(), notifyInApp: z.boolean().optional() });
 export const FollowerSchema = z.object({ userId: UserIdSchema, displayName: z.string(), followedAt: IsoDateTime });
@@ -27,3 +36,7 @@ export const FollowingSchema = z.object({ organizer: OrganizerSchema, followedAt
 export const FollowerStats = z.object({
   total: z.number().int(), gainedLast30Days: z.number().int(), lostLast30Days: z.number().int(),
 });
+export const OrganizerEventSchema = z.object({
+  id: IdSchema, title: z.string(), startsAt: IsoDateTime.nullable(), endsAt: IsoDateTime.nullable(), venueName: z.string().nullable(),
+});
+export const OrganizerEventsSchema = z.object({ upcoming: z.array(OrganizerEventSchema), past: z.array(OrganizerEventSchema) });

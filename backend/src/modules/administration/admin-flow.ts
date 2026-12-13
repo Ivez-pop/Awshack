@@ -1,7 +1,7 @@
 import { AppError } from '../../shared';
 import type { Handler, HandlerMap } from '../../shared';
 import type { Principal } from '../../shared/types';
-import type { AdminStore, ReportItem, VerificationItem } from '../../shared/aws/admin';
+import type { AdminStore, ReportItem } from '../../shared/aws/admin';
 import type { GateFlowStore } from '../../shared/aws/store';
 import type { UserDirectory } from '../../shared/aws/user-directory';
 import { eventView } from '../events/events-flow';
@@ -15,11 +15,12 @@ export interface AdminDeps {
 
 /** Operations added by the administration flow. `administration.activity` is not implemented (no cross-event counters exist), so it stays 501. */
 export const ADMIN_OPERATION_IDS = [
-  'administration.listOrganizerVerifications', 'administration.decideOrganizerVerification', 'administration.listEventApprovals',
+  'administration.listEventApprovals',
   'administration.decideEventApproval', 'administration.moderateEvent', 'administration.suspendUser', 'administration.liftSuspension',
   'administration.fileReport', 'administration.listReports', 'administration.resolveReport', 'administration.listAuditLogs',
-  'events.submitForApproval', 'organizers.requestVerification',
+  'events.submitForApproval',
 ] as const;
+// Organizer verification (request, queue, decision) lives in the organizer module, which models organizer profiles.
 
 const user = (p: Principal | null) => { if (p?.kind !== 'user') throw new AppError('FORBIDDEN', 'User credentials required.'); return p; };
 /** The route table already requires the admin role; this re-checks it on the verified principal so a mis-declared route cannot expose an admin action. */
@@ -33,17 +34,6 @@ const reportView = (r: ReportItem) => ({ id: r.id, reporterId: r.reporterId, tar
 export function createAdminHandlers(d: AdminDeps): HandlerMap {
   const now = () => (d.now ?? (() => new Date()))().toISOString();
   const { admin, store } = d;
-  const verificationView = (v: VerificationItem) => ({ id: v.id, subjectId: v.userId, subjectName: v.name, submittedAt: v.submittedAt });
-
-  const requestVerification: Handler = async ({ principal, params, body }) => {
-    const u = user(principal);
-    if (params.organizerId !== u.userId) throw new AppError('FORBIDDEN', 'You do not have access to this resource.'); // organizer id == the owner's Cognito sub in this deployment
-    const note = (body as { note?: string }).note;
-    const name = (await d.users.lookup(u.userId)).name;
-    const r = await admin.requestVerification({ id: crypto.randomUUID(), userId: u.userId, name, submittedAt: now(), ...(note ? { note } : {}) });
-    if (!r) throw new AppError('CONFLICT', 'A verification request is already pending or approved.');
-    return { ok: true };
-  };
 
   const submitForApproval: Handler = async ({ principal, params }) => {
     const u = user(principal);
@@ -55,21 +45,7 @@ export function createAdminHandlers(d: AdminDeps): HandlerMap {
 
   return {
     'events.submitForApproval': submitForApproval,
-    'organizers.requestVerification': requestVerification,
 
-    'administration.listOrganizerVerifications': async ({ principal, query }) => {
-      adminOnly(principal);
-      const p = await admin.listPendingVerifications(query as { limit: number; cursor?: string });
-      return { items: p.items.map(verificationView), nextCursor: p.nextCursor };
-    },
-    'administration.decideOrganizerVerification': async ({ principal, params, body }) => {
-      const a = adminOnly(principal);
-      const b = body as { decision: 'approve' | 'reject'; note?: string };
-      const r = await admin.decideVerification(params.verificationId!, { ...b, by: a.userId, at: now() });
-      if (r === 'missing') throw new AppError('NOT_FOUND', 'Verification request not found.');
-      if (r === 'decided') throw new AppError('CONFLICT', 'This request has already been decided.');
-      return { ok: true };
-    },
     'administration.listEventApprovals': async ({ principal, query }) => {
       adminOnly(principal);
       const p = await admin.listPendingApprovals(query as { limit: number; cursor?: string });
