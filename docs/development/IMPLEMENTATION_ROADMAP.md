@@ -13,7 +13,7 @@ Step 10 administration (starts with Step 3, finishes last)       Step 11 hardeni
 
 ## Steps
 
-1. **Foundation (Module 11).** IaC for networking, database, KMS, secrets, CloudWatch; CI running `npm run verify`; migration runner in deploy; `DbRoles` (migrator/rw/readonly); structured logging and alarms; real-Postgres integration test harness (`tests/integration`) with concurrent connections.
+1. **Foundation (Module 11).** IaC for networking, database, KMS, secrets, CloudWatch; CI running `npm run verify`; migration runner in deploy; `DbRoles` (migrator/rw/readonly); structured logging and alarms; real-Postgres integration test harness (`backend/tests/integration`) with concurrent connections.
 2. **Identity (Module 01).** Cognito adapter for `IdentityProvider`; `AuthProvider` that loads roles and suspension per request; `OwnershipResolver` backed by `organizer_members`; session table use; auth audit entries. Unblocks every protected route.
 3. **Organizers and events (Modules 02, 03).** Organizer CRUD, membership, follow; event CRUD with `EVENT_TRANSITIONS`, schedule, ticket types, discovery search, S3 upload URLs, participant CSV import, outbox writes.
 4. **Ticketing (Module 05).** Atomic registration + waitlist (with concurrency tests), KMS `TicketSigner`, signing-key publication, ticket issuance, revocation, SES ticket email, offline snapshot endpoint.

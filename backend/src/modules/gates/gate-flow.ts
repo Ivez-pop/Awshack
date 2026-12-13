@@ -1,0 +1,193 @@
+import { randomBytes } from 'node:crypto';
+import { toCsv } from '../analytics';
+import { AppError, signTicketToken, verifyTicketToken } from '../../shared';
+import type { Handler, HandlerMap } from '../../shared';
+import type { CreateEventBody, ParticipantImportBody } from '../events';
+import type * as gates from './schemas';
+import type { Principal } from '../../shared/types';
+import type { KmsTicketSigner, TicketMailer } from '../ticketing';
+import type { z } from 'zod';
+import { DEVICE_TOKEN_PREFIX } from '../../shared/aws/cognito-auth';
+import { parseParticipants } from '../../shared/aws/participants-csv';
+import type { GateFlowStore } from '../../shared/aws/store';
+import { sha256Hex } from '../../shared/aws/store';
+import type { Direction, ScanRecord, ScanResult } from '../../shared/aws/store';
+
+type Body<T extends z.ZodType> = z.infer<T>;
+export interface FlowDeps {
+  store: GateFlowStore;
+  signer: Pick<KmsTicketSigner, 'kid' | 'sign' | 'verificationKeys' | 'publicKeyRaw'>;
+  mailer: TicketMailer;
+  ticketTtlDays: number;
+  now?: () => Date;
+}
+
+const ENROLLMENT_TTL_SECONDS = 15 * 60;
+const SYNC_INTERVAL_SECONDS = 30;
+
+const user = (p: Principal | null) => { if (p?.kind !== 'user') throw new AppError('FORBIDDEN', 'User credentials required.'); return p; };
+const device = (p: Principal | null) => { if (p?.kind !== 'device') throw new AppError('FORBIDDEN', 'Scanner device credentials required.'); return p; };
+const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
+
+/** Operations this deployment implements. Everything else answers 501. Used by OpenAPI generation and checked against the handler map. */
+export const GATE_FLOW_OPERATION_IDS = [
+  'events.create', 'events.importParticipants', 'events.listParticipants', 'gates.create', 'gates.list', 'gates.createEnrollmentCode',
+  'gates.enrollDevice', 'gates.getDeviceConfig', 'gates.submitScan', 'gates.syncScans', 'gates.headcount', 'gates.exportAttendance',
+  'ticketing.getVerificationKeys', 'ticketing.getOfflineSnapshot',
+] as const;
+
+/** Handlers for the serverless gate flow only. Every other operationId stays unregistered (HTTP 501). */
+export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
+  const now = d.now ?? (() => new Date());
+  const { store } = d;
+
+  const createEvent: Handler = async ({ principal, body }) => {
+    const u = user(principal);
+    const b = body as Body<typeof CreateEventBody>;
+    const e = await store.createEvent({ ownerSub: u.userId, title: b.title, description: b.description, category: b.category, venueName: b.venueName ?? null, capacity: b.capacity ?? null });
+    return {
+      id: e.eventId, organizerId: u.userId, title: e.title, description: e.description, category: e.category, status: 'draft', venueName: e.venueName,
+      startsAt: null, endsAt: null, capacity: e.capacity, registrationOpensAt: b.registrationOpensAt ?? null, registrationClosesAt: b.registrationClosesAt ?? null,
+      posterUrl: null, bannerUrl: null, version: e.version,
+    };
+  };
+
+  const gateView = (g: { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed' }) =>
+    ({ id: g.gateId, eventId: g.eventId, name: g.name, capacity: g.capacity, status: g.status, ticketTypeIds: [], volunteerIds: [] });
+
+  const importParticipants: Handler = async ({ params, body }) => {
+    const b = body as Body<typeof ParticipantImportBody>;
+    if (!b.csv) throw new AppError('UNPROCESSABLE', 'This deployment accepts the CSV inline (field "csv"); "uploadId" is not supported.');
+    const event = await store.getEvent(params.eventId!);
+    if (!event) throw new AppError('NOT_FOUND', 'Event not found.');
+    if (event.status === 'cancelled') throw new AppError('CONFLICT', 'Event is cancelled.');
+    let parsed: ReturnType<typeof parseParticipants>;
+    try { parsed = parseParticipants(b.csv); } catch (e) { throw new AppError('UNPROCESSABLE', (e as Error).message); }
+    const errors = [...parsed.errors];
+    if (b.dryRun) return { accepted: parsed.valid.length, rejected: errors.length, errors };
+
+    // shortcut: tickets are issued for any non-cancelled event; the approval/publish workflow is not part of this flow. Upgrade when events lifecycle is implemented.
+    const expiresAt = new Date(now().getTime() + d.ticketTtlDays * 86_400_000).toISOString();
+    let issued = 0, sent = 0, failed = 0;
+    for (const p of parsed.valid) {
+      const ticket = await store.addParticipant(event.eventId, { email: p.email, name: p.name, expiresAt });
+      if (!ticket) { errors.push({ row: p.row, message: 'already has a ticket for this event' }); continue; }
+      issued++;
+      try {
+        const qrToken = await signTicketToken({ v: 1, kid: d.signer.kid, tid: ticket.ticketId, eid: event.eventId, tt: 'general', exp: Math.floor(Date.parse(expiresAt) / 1000) }, d.signer.sign);
+        await d.mailer.sendTicket({ to: p.email, ticketId: ticket.ticketId, eventTitle: event.title, qrToken, recipientName: p.name });
+        await store.setEmailStatus(event.eventId, ticket.ticketId, 'sent');
+        sent++;
+      } catch {
+        await store.setEmailStatus(event.eventId, ticket.ticketId, 'failed').catch(() => undefined);
+        failed++;
+        errors.push({ row: p.row, message: 'ticket issued but email could not be sent' });
+      }
+    }
+    return { accepted: issued, rejected: errors.filter((e) => !e.message.startsWith('ticket issued')).length, ticketsIssued: issued, emailsSent: sent, emailsFailed: failed, errors };
+  };
+
+  const listParticipants: Handler = async ({ params }) => {
+    const tickets = await store.listTickets(params.eventId!);
+    return { items: tickets.map((t) => ({ userId: t.ticketId, email: t.email, displayName: t.name, status: t.state })), nextCursor: null };
+  };
+
+  const enrollmentCode: Handler = async ({ params }) => {
+    const gateId = params.gateId!;
+    const eventId = await store.getGateEventId(gateId);
+    if (!eventId) throw new AppError('NOT_FOUND', 'Gate not found.');
+    const code = randomBytes(8).toString('base64url').replace(/[-_]/g, 'x').slice(0, 10).toUpperCase();
+    const exp = Math.floor(now().getTime() / 1000) + ENROLLMENT_TTL_SECONDS;
+    await store.createEnrollmentCode(sha256Hex(code), eventId, gateId, exp);
+    return { code, expiresAt: new Date(exp * 1000).toISOString() };
+  };
+
+  const enrollDevice: Handler = async ({ body }) => {
+    const b = body as Body<typeof gates.EnrollDeviceBody>;
+    const hit = await store.consumeEnrollmentCode(sha256Hex(b.code.toUpperCase()), Math.floor(now().getTime() / 1000));
+    if (!hit) throw new AppError('FORBIDDEN', 'Enrolment code is invalid, expired or already used.');
+    const token = DEVICE_TOKEN_PREFIX + randomBytes(32).toString('base64url');
+    const dev = await store.createDevice({ eventId: hit.eventId, gateId: hit.gateId, name: b.deviceName, publicKey: b.devicePublicKey }, sha256Hex(token));
+    return { deviceId: dev.deviceId, deviceToken: token, gateId: hit.gateId, eventId: hit.eventId };
+  };
+
+  const deviceConfig: Handler = async ({ principal }) => {
+    const p = device(principal);
+    const g = await store.getGate(p.eventId, p.gateId);
+    if (!g) throw new AppError('NOT_FOUND', 'Gate not found.');
+    return { gate: gateView(g), serverTime: now().toISOString(), syncIntervalSeconds: SYNC_INTERVAL_SECONDS };
+  };
+
+  /** Verifies the QR token, then admits at most once. `at` is the instant used for the expiry check. */
+  async function processScan(p: Extract<Principal, { kind: 'device' }>, s: Body<typeof gates.ScanSubmission>, at: Date): Promise<ScanRecord> {
+    const base = { scanId: s.scanId, eventId: p.eventId, gateId: p.gateId, deviceId: p.deviceId, direction: s.direction as Direction, method: s.method, scannedAt: s.scannedAt, localResult: s.localResult };
+    const prior = await store.getScan(p.eventId, s.scanId);
+    if (prior) return prior;
+    const v = await verifyTicketToken(s.qrToken, { keys: await d.signer.verificationKeys(), nowSeconds: Math.floor(at.getTime() / 1000), expectedEventId: p.eventId });
+    if (!v.ok) {
+      const result: ScanResult = v.reason === 'expired' ? 'expired' : v.reason === 'wrong_event' ? 'wrong_event' : 'invalid_signature';
+      return store.recordRejected({ ...base, ticketId: null, result, receivedAt: now().toISOString() });
+    }
+    return store.admit({ ...base, ticketId: v.payload.tid });
+  }
+  const outcome = (r: ScanRecord) => ({ scanId: r.scanId, result: r.result, ...(r.duplicateOfScanId ? { duplicateOfScanId: r.duplicateOfScanId } : {}), ...(r.conflictId ? { conflictId: r.conflictId } : {}) });
+
+  const submitScan: Handler = async ({ principal, body }) => {
+    const p = device(principal);
+    const s = body as Body<typeof gates.ScanSubmission>;
+    // Online scans are judged at server time; the device clock is not trusted for expiry here.
+    return outcome(await processScan(p, s, now()));
+  };
+
+  const syncScans: Handler = async ({ principal, body }) => {
+    const p = device(principal);
+    const batch = (body as Body<typeof gates.SyncScansBody>).scans.slice().sort((a, b) => Date.parse(a.scannedAt) - Date.parse(b.scannedAt));
+    const outcomes = [];
+    for (const s of batch) {
+      // Offline scans are judged at the earlier of device time and server time: a ticket valid when scanned stays valid,
+      // but a device clock set into the future cannot extend expiry. (Device clock is otherwise untrusted.)
+      const at = new Date(Math.min(Date.parse(s.scannedAt), now().getTime()));
+      outcomes.push(outcome(await processScan(p, s, at)));
+    }
+    return { outcomes };
+  };
+
+  const headcount: Handler = ({ params }) => store.headcount(params.eventId!);
+
+  const exportAttendance: Handler = async ({ params }) => {
+    const tickets = await store.listTickets(params.eventId!);
+    return toCsv(['ticket_id', 'name', 'email', 'status', 'entered_at', 'exited_at', 'entry_gate_id'],
+      tickets.map((t) => [t.ticketId, t.name, t.email, t.state, t.enteredAt ?? '', t.exitedAt ?? '', t.entryGateId ?? '']));
+  };
+
+  const verificationKeys: Handler = async ({ principal, params }) => {
+    const p = device(principal);
+    if (params.eventId !== p.eventId) throw new AppError('FORBIDDEN', 'Device is not enrolled for this event.');
+    return { keys: [{ kid: d.signer.kid, algorithm: 'Ed25519', publicKey: b64(await d.signer.publicKeyRaw()), notAfter: null }] };
+  };
+  const offlineSnapshot: Handler = async (ctx) => {
+    const { keys } = (await verificationKeys(ctx)) as { keys: unknown[] };
+    // No revocation feature exists in this flow, so the revocation list is always empty (documented limitation).
+    return { eventId: ctx.params.eventId!, generatedAt: now().toISOString(), revokedTicketIds: [], allowedTicketTypeIds: [], keys };
+  };
+
+  return {
+    'events.create': createEvent,
+    'events.importParticipants': importParticipants,
+    'events.listParticipants': listParticipants,
+    'gates.create': async ({ params, body }) => {
+      const b = body as Body<typeof gates.CreateGateBody>;
+      return gateView(await store.createGate(params.eventId!, { name: b.name, capacity: b.capacity ?? null }));
+    },
+    'gates.list': async ({ params }) => ({ items: (await store.listGates(params.eventId!)).map(gateView), nextCursor: null }),
+    'gates.createEnrollmentCode': enrollmentCode,
+    'gates.enrollDevice': enrollDevice,
+    'gates.getDeviceConfig': deviceConfig,
+    'gates.submitScan': submitScan,
+    'gates.syncScans': syncScans,
+    'gates.headcount': headcount,
+    'gates.exportAttendance': exportAttendance,
+    'ticketing.getVerificationKeys': verificationKeys,
+    'ticketing.getOfflineSnapshot': offlineSnapshot,
+  };
+}

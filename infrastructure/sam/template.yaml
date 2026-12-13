@@ -11,7 +11,7 @@ Parameters:
     Description: Comma-separated domains accepted as college email addresses.
   CorsOrigins:
     Type: CommaDelimitedList
-    Description: Browser origins allowed to call the API (the web app and scanner URLs).
+    Description: Browser origins allowed to call the API (the URLs of the frontend and scanner clients).
   SesFromAddress:
     Type: String
     Description: Sender address. Becomes an SES identity that must be verified (and SES moved out of the sandbox to mail arbitrary recipients).
@@ -153,7 +153,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       # Built by `npm run build:lambda` (single esbuild bundle, no node_modules needed at runtime).
-      CodeUri: ../../apps/api/dist-lambda/
+      CodeUri: ../../backend/dist-lambda/
       Handler: index.handler
       Runtime: nodejs22.x
       Architectures: [arm64]

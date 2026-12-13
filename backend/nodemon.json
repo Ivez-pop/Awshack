@@ -1,0 +1,8 @@
+{
+  "watch": ["src", ".env"],
+  "ext": "ts,json",
+  "ignore": ["node_modules", "dist", "dist-lambda", "coverage", "logs", "tests", "scripts", "**/*.test.ts", "**/*.log", "**/*.tmp", "**/*.swp"],
+  "exec": "tsx --env-file-if-exists=.env src/server.ts",
+  "signal": "SIGTERM",
+  "delay": 200
+}

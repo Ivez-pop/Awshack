@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import { CONFLICT_KINDS, CONFLICT_STATUSES, GATE_STATUSES, SCAN_DIRECTIONS, SCAN_METHODS, SCAN_RESULTS } from '../../shared/types';
+import { IdSchema, IsoDateTime } from '../../shared/validation';
+
+export const GateSchema = z.object({
+  id: IdSchema, eventId: IdSchema, name: z.string(), capacity: z.number().int().nullable(),
+  status: z.enum(GATE_STATUSES), ticketTypeIds: z.array(IdSchema), volunteerIds: z.array(IdSchema),
+});
+export const CreateGateBody = z.object({ name: z.string().trim().min(1).max(60), capacity: z.number().int().min(1).optional() });
+export const UpdateGateBody = CreateGateBody.partial().extend({ status: z.enum(GATE_STATUSES).optional() });
+export const GateTicketTypesBody = z.object({ ticketTypeIds: z.array(IdSchema) });
+export const EnrollmentCodeSchema = z.object({ code: z.string(), expiresAt: IsoDateTime });
+export const EnrollDeviceBody = z.object({
+  code: z.string().min(8).max(64),
+  deviceName: z.string().trim().min(1).max(60),
+  devicePublicKey: z.string().min(40).max(2048), // device-held key used to sign sync batches
+});
+export const DeviceCredentialSchema = z.object({ deviceId: IdSchema, deviceToken: z.string(), gateId: IdSchema, eventId: IdSchema });
+
+/** scanId is generated on the device. It is the idempotency key: resubmitting the same scanId never double-counts. */
+export const ScanSubmission = z.object({
+  scanId: IdSchema,
+  qrToken: z.string().min(20).max(4096),
+  direction: z.enum(SCAN_DIRECTIONS),
+  method: z.enum(['qr_online', 'qr_offline']),
+  scannedAt: IsoDateTime, // device clock; server also records receivedAt
+  localResult: z.enum(SCAN_RESULTS).optional(), // what the device decided offline
+});
+export const ScanOutcome = z.object({
+  scanId: IdSchema, result: z.enum(SCAN_RESULTS), duplicateOfScanId: IdSchema.optional(), conflictId: IdSchema.optional(),
+});
+export const SyncScansBody = z.object({ scans: z.array(ScanSubmission).min(1).max(500), deviceBatchSignature: z.string().optional() });
+export const SyncScansResult = z.object({ outcomes: z.array(ScanOutcome) });
+export const ManualAttendanceBody = z.object({
+  registrationId: IdSchema, direction: z.enum(SCAN_DIRECTIONS), reason: z.string().trim().min(3).max(300),
+});
+export const HeadcountSchema = z.object({
+  eventId: IdSchema, inside: z.number().int(), totalEntries: z.number().int(), totalExits: z.number().int(),
+  byGate: z.array(z.object({ gateId: IdSchema, inside: z.number().int(), capacity: z.number().int().nullable() })),
+  asOf: IsoDateTime,
+});
+export const ScanConflictSchema = z.object({
+  id: IdSchema, eventId: IdSchema, ticketId: IdSchema.nullable(), kind: z.enum(CONFLICT_KINDS),
+  status: z.enum(CONFLICT_STATUSES), scanIds: z.array(IdSchema), detectedAt: IsoDateTime,
+});
+export const ResolveConflictBody = z.object({ resolution: z.enum(['resolved', 'dismissed']), note: z.string().max(500).optional() });
+export const ScanAuditSchema = z.object({
+  scanId: IdSchema, ticketId: IdSchema.nullable(), gateId: IdSchema, deviceId: IdSchema.nullable(),
+  direction: z.enum(SCAN_DIRECTIONS), method: z.enum(SCAN_METHODS), result: z.enum(SCAN_RESULTS),
+  scannedAt: IsoDateTime, receivedAt: IsoDateTime,
+});
+export const CertificateSchema = z.object({
+  id: IdSchema, eventId: IdSchema, userId: IdSchema, verificationCode: z.string(), issuedAt: IsoDateTime, downloadUrl: z.url().nullable(),
+});
+export const IssueCertificatesBody = z.object({ minimumAttendanceMinutes: z.number().int().min(0).default(0) });
+export const DeviceConfigSchema = z.object({ gate: GateSchema, serverTime: IsoDateTime, syncIntervalSeconds: z.number().int() });

@@ -2,20 +2,21 @@
 
 ## Requirements
 
-- Node.js 22+ (`.nvmrc`), npm 10+
+- Node.js 22+ (`backend/.nvmrc`), npm 10+
 - Docker (only for a local PostgreSQL); not needed for `npm test`
 - No AWS account is needed for anything in this repository today
 
 ## Install and verify
 
 ```bash
+cd backend
 npm install
 npm run verify
 ```
 
 ## Configuration
 
-Copy `.env.example` to `.env` (git-ignored). The API reads the environment through `packages/config` and **fails at startup** naming any invalid variable. `.env.example` lists every configuration key (checked by `scripts/verify-repo.ts`).
+Copy `backend/.env.example` to `backend/.env` (git-ignored; loaded by `npm run dev` and `npm run db:migrate`). The API reads the environment through `backend/src/config` and **fails at startup** naming any invalid variable. `backend/.env.example` lists every configuration key (checked by `backend/scripts/verify-repo.ts`).
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
@@ -28,14 +29,13 @@ Copy `.env.example` to `.env` (git-ignored). The API reads the environment throu
 | `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS` | no | Global rate limit |
 | `DATABASE_URL` | no (enables DB readiness + migrations) | Local: `postgres://postgres@localhost:5432/campus_events` |
 | `DATABASE_SECRET_ARN`, `AWS_REGION`, `POSTER_BUCKET`, `TICKET_SIGNING_KMS_KEY_ID`, `SES_FROM_ADDRESS`, `BEDROCK_*_MODEL_ID` | no | AWS **references** for future adapters; credentials always come from the runtime role |
-| `VITE_API_BASE_URL`, `VITE_PLATFORM_NAME` | no | Web and scanner build-time values; public, never secrets |
 
-Never put credentials, tokens or private keys in `.env`, `.env.example`, code or docs.
+Never put credentials, tokens or private keys in `.env`, `backend/.env.example`, code or docs.
 
 ## Local database
 
 ```bash
-docker compose up -d postgres        # trust auth, bound to 127.0.0.1 only
+docker compose -f infrastructure/docker-compose.yml up -d postgres        # trust auth, bound to 127.0.0.1 only
 export DATABASE_URL=postgres://postgres@localhost:5432/campus_events
 npm run db:migrate
 ```
@@ -44,12 +44,11 @@ npm run db:migrate
 ## Running
 
 ```bash
-npm run dev:api        # http://localhost:3000/health  ; protected routes return 401 (no identity adapter yet)
-npm run dev:web        # http://localhost:5173         ; dev-only "Preview as…" menu fakes a client session
-npm run dev:scanner    # http://localhost:5174
+cd backend
+npm run dev            # http://localhost:3000/health ; restarts on changes under src/ ; protected routes return 401 (no identity adapter yet)
 ```
 
-Specified endpoints respond `501 NOT_IMPLEMENTED`; the web pages show this explicitly.
+Specified endpoints respond `501 NOT_IMPLEMENTED`.
 
 ## AWS
 
@@ -59,7 +58,7 @@ Nothing to configure yet. When infrastructure exists, use SSO/role-based credent
 
 - `Invalid configuration: COLLEGE_EMAIL_DOMAINS` — set it in `.env`.
 - OpenAPI test fails — run `npm run openapi` and commit the output.
-- Cycle check fails — `madge` prints the cycle; move shared types down to `packages/types`.
+- Cycle check fails — `madge` prints the cycle; move shared types down to `backend/src/shared/types.ts`.
 
 ## Serverless gate flow: extra variables and test setup
 
@@ -74,4 +73,4 @@ Running the DynamoDB integration tests needs Java and DynamoDB Local:
 curl -L https://d1ni2b6xgvw0s0.cloudfront.net/v2.x/dynamodb_local_latest.tar.gz | tar xz -C ~/dynamodb-local
 DDB_LOCAL_DIR=~/dynamodb-local npm test
 ```
-Without `DDB_LOCAL_DIR` the file `apps/api/test/gate-flow.test.ts` is **skipped** (reported as skipped, not passed).
+Without `DDB_LOCAL_DIR` the file `backend/tests/api/gate-flow.test.ts` is **skipped** (reported as skipped, not passed).

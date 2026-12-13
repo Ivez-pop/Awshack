@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-lambda/
+coverage/
+logs/
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.tmp

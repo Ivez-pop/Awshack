@@ -6,7 +6,7 @@
 
 ```
 Users ─ CloudFront ─ S3 (web, scanner static assets)
-Users/Scanners ─ HTTPS ─ ALB (+ AWS WAF) ─ ECS Fargate: apps/api (modular monolith) ─ RDS/Aurora PostgreSQL (Multi-AZ)
+Users/Scanners ─ HTTPS ─ ALB (+ AWS WAF) ─ ECS Fargate: backend (modular monolith) ─ RDS/Aurora PostgreSQL (Multi-AZ)
                                                 │   │   │        └ RDS Proxy not needed (long-lived pool)
                          Cognito ◄──────────────┘   │   └─ Secrets Manager, KMS, CloudWatch
                          S3 uploads ─ EventBridge/SQS ─ Lambda workers (poster pipeline, email, exports, knowledge refresh) ─ Textract, Bedrock, SES
@@ -17,7 +17,7 @@ Users/Scanners ─ HTTPS ─ ALB (+ AWS WAF) ─ ECS Fargate: apps/api (modular 
 | Need | Choice | Responsibility | Why / alternatives |
 | --- | --- | --- | --- |
 | Identity | **Amazon Cognito** user pool | Credential storage, email verification, password reset, tokens, MFA option | Avoids storing passwords. Roles stay in our DB (`user_roles`), not Cognito groups, because multi-role, suspension and ownership logic live in SQL; the API loads roles per request/session. Alt: self-hosted auth (more code and risk), Auth0 (cost, extra vendor). College-domain restriction is enforced in a pre-sign-up trigger *and* the API. |
-| Compute (API) | **ECS Fargate** | Runs `apps/api` container | Needs WebSockets (live rooms), a warm DB pool, transactional workloads. Alt: Lambda + API Gateway — fine for REST, awkward for WebSockets and DB connection counts (needs RDS Proxy); viable if chat moves to API Gateway WebSocket. App Runner is a simpler alternative with fewer controls. |
+| Compute (API) | **ECS Fargate** | Runs the `backend` container | Needs WebSockets (live rooms), a warm DB pool, transactional workloads. Alt: Lambda + API Gateway — fine for REST, awkward for WebSockets and DB connection counts (needs RDS Proxy); viable if chat moves to API Gateway WebSocket. App Runner is a simpler alternative with fewer controls. |
 | API front door | **ALB + AWS WAF** | TLS termination, WAF managed rules, coarse rate rules | App-level limits remain authoritative (per-route, per-user later). Alt: API Gateway (usage plans, request validation) if going serverless. |
 | Database | **Aurora PostgreSQL** (or RDS PostgreSQL) | System of record; atomic capacity, FKs, pgvector | Requirements are relational and transactional (capacity, idempotent scans, composite-FK isolation). DynamoDB rejected: multi-row atomic invariants, analytics joins and isolation constraints would move into application code. Aurora Serverless v2 for spiky event-day load; RDS single-AZ for development. |
 | Files | **Amazon S3** | Posters, banners, logos, certificates, CSV exports | Presigned PUT with size/type limits; bucket blocks public access; SSE-KMS; versioning for posters; lifecycle rules. |

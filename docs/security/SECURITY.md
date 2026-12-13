@@ -28,7 +28,7 @@ Rows are capabilities, columns are roles. ● = allowed, ◐ = allowed with a co
 
 ¹ Admins register through the same flows if they hold the role. ² Only for events of organizers they belong to (`organizer_members`). ³ Only for gates they are assigned to. ⁴ Organizer for own events; volunteer for assigned gates. ⁵ Faculty scope (departmental or assigned events) is an open policy decision; the API contract allows faculty, the resolver must narrow it.
 
-The matrix is implemented as `RouteSpec.auth` per operation; `tests/contract/routes.test.ts` and `services/administration/test` assert parts of it (all `/admin` routes admin-only; scan endpoints device-only).
+The matrix is implemented as `RouteSpec.auth` per operation; `backend/tests/contract/routes.test.ts` and `backend/tests/modules/administration` assert parts of it (all `/admin` routes admin-only; scan endpoints device-only).
 
 ### Event ownership boundaries
 
@@ -69,7 +69,7 @@ Offline scanners verify signature, expiry and event locally and queue scans with
 4. **Capacity per gate/event** is not enforceable offline; headcount is eventually consistent and may exceed capacity until sync.
 5. **Mitigations (design):** allocate disjoint ticket types per gate (wrong-gate check offline), re-sync snapshots frequently when connectivity exists, per-device conflict reports, and operating procedure for manual resolution. They reduce but do not remove 1–4.
 
-The scanner client documents this in `src/lib/local-verification.ts`; `tests/pending` lists the integration tests that will exercise these cases.
+The future scanner client must document this; `backend/tests/pending` lists the integration tests that will exercise these cases.
 
 ## File upload security
 
@@ -94,7 +94,7 @@ Append-only `audit_logs` (triggers block UPDATE/DELETE/TRUNCATE; tested). Writte
 
 ## Secret management
 
-No secrets in the repository, images or `.env.example` (`scripts/verify-repo.ts` scans for keys, private-key blocks and credentialed URLs). Runtime secrets from Secrets Manager via the task role; configuration holds only references. Local development uses a trust-auth Postgres on localhost. Logs redact `authorization` and cookie headers. DB credentials rotate through Secrets Manager.
+No secrets in the repository, images or `backend/.env.example` (`backend/scripts/verify-repo.ts` scans for keys, private-key blocks and credentialed URLs). Runtime secrets from Secrets Manager via the task role; configuration holds only references. Local development uses a trust-auth Postgres on localhost. Logs redact `authorization` and cookie headers. DB credentials rotate through Secrets Manager.
 
 ## Other controls
 
@@ -106,7 +106,7 @@ No identity, KMS, S3, SES, Textract or Bedrock adapters exist, so none of the co
 
 ## Serverless gate flow: how identity and ownership are derived
 
-- **Users:** only a Cognito *access* token is accepted. `aws-jwt-verify` checks signature (JWKS), issuer, expiry, `client_id` and `token_use`. `userId` = `sub`; roles = `cognito:groups` intersected with the known roles. Tests cover expired, forged, wrong-pool, wrong-client and id-token cases (`apps/api/test/cognito-auth.test.ts`) using a real verifier with a test JWKS.
+- **Users:** only a Cognito *access* token is accepted. `aws-jwt-verify` checks signature (JWKS), issuer, expiry, `client_id` and `token_use`. `userId` = `sub`; roles = `cognito:groups` intersected with the known roles. Tests cover expired, forged, wrong-pool, wrong-client and id-token cases (`backend/tests/api/cognito-auth.test.ts`) using a real verifier with a test JWKS.
 - **Devices:** `dev_…` tokens (256-bit random) are stored hashed; event and gate come from the stored record, never from the request. A scan is always attributed to the device's own gate and event.
 - **Ownership:** an event belongs to the `sub` that created it. Gates resolve through their event. Every ownership route runs after authentication and role checks; unknown resource types are denied. Tests show that a second organizer, a student, a device token on a user route and a spoofed `organizerId`/header all fail.
 - **Not modelled:** account suspension, volunteer gate assignment, faculty read access to attendance (only the owner or an admin can read), ticket revocation (the offline snapshot's revocation list is always empty), email domain enforcement at sign-up.

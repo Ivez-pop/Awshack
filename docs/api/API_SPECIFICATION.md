@@ -1,11 +1,11 @@
 # API specification
 
-OpenAPI 3.1 documents are **generated** from route specifications (`services/*/src/routes.ts`, `apps/api/src/platform/module.ts`) by `npm run openapi`:
+OpenAPI 3.1 documents are **generated** from route specifications (`backend/src/modules/*/routes.ts`, `backend/src/modules/platform/routes.ts`) by `npm run openapi`:
 
 - `docs/api/openapi/openapi.json` — all modules
 - `docs/api/openapi/NN-<module>.json` — one per module (01 … 11)
 
-`tests/contract/openapi.test.ts` fails when these files are stale, so documentation cannot drift from the routing table that serves traffic. Request/response schemas come from the zod contracts in `packages/validation`.
+`backend/tests/contract/openapi.test.ts` fails when these files are stale, so documentation cannot drift from the routing table that serves traffic. Request/response schemas come from the zod contracts in each module's `schemas.ts`.
 
 ## Specified vs implemented
 

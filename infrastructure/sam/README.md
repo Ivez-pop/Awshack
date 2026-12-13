@@ -7,7 +7,7 @@
 
 ```bash
 npm ci
-npm run build:lambda -w @cep/api            # -> apps/api/dist-lambda/index.mjs (single bundle)
+npm run build:lambda            # -> backend/dist-lambda/index.mjs (single bundle)
 sam validate --lint -t infrastructure/sam/template.yaml
 sam deploy \
   --template-file infrastructure/sam/template.yaml \
@@ -31,6 +31,6 @@ sam deploy \
 
 ## Things to confirm before deploying
 
-- **KMS Ed25519:** the template uses `KeySpec: ECC_NIST_EDWARDS25519` and the code signs with `ED25519_SHA_512`. `cfn-lint`'s schema accepts the key spec, but availability in your region and the exact KMS signature format have **not** been tested against real KMS. If unavailable, switch to ECDSA P-256 (needs changes in `packages/shared/src/ticket-token.ts` and `kms-signer.ts`).
+- **KMS Ed25519:** the template uses `KeySpec: ECC_NIST_EDWARDS25519` and the code signs with `ED25519_SHA_512`. `cfn-lint`'s schema accepts the key spec, but availability in your region and the exact KMS signature format have **not** been tested against real KMS. If unavailable, switch to ECDSA P-256 (needs changes in `backend/src/shared/ticket-token.ts` and `kms-signer.ts`).
 - **Cost/limits:** Lambda 29 s timeout; a participant import is capped at 200 rows because each row signs (KMS) and sends an email (SES) in the same invocation.
 - Deletion protection and `Retain` policies are on for the table, pool, key and bucket: deleting the stack leaves them behind on purpose.

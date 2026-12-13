@@ -3,32 +3,32 @@
 ## Goals and constraints
 
 - One deployable backend (modular monolith) with strict internal module boundaries; no distributed services until a measured need appears.
-- Frontend, scanner and backend share contracts (`packages/validation`), never server code.
+- Any future frontend or scanner client consumes the HTTP API and the generated OpenAPI documents, never server code. `frontend/` is reserved and empty.
 - Unfinished functionality is explicit: specified routes return 501; adapters are interfaces only.
 - External systems (identity, OCR, AI, email, KMS, storage) sit behind ports so modules are testable and replaceable.
 
 ## Components
 
 ```
- apps/web ─┐                       ┌─ services/auth ───────── IdentityProvider (port)
- apps/scanner ─ HTTPS /v1 ─ apps/api ─ services/organizers, events, poster-ai, ticketing, gates,
-           ┘     (Fastify)      │    notifications, event-assistant, analytics, administration
-                                └─ platform/ (module 11: errors, auth guard, rate limit, health)
+ clients ─ HTTPS /v1 ─ backend ┌─ modules/auth ───────── IdentityProvider (port)
+ (future)     (Fastify)       ├─ modules/organizers, events, poster-ai, ticketing, gates,
+                              │    notifications, event-assistant, analytics, administration
+                              └─ modules/platform + middleware/ (module 11: errors, auth guard, rate limit, health)
                                          │
                                   PostgreSQL (one schema)         S3, KMS, SES, Textract, Bedrock (ports)
 ```
 
 | Part | Responsibility | Must not |
 | --- | --- | --- |
-| `apps/web` | Role-based UI for students, organizers, volunteers, faculty, admins | Hold secrets; enforce security (UI gating is cosmetic) |
-| `apps/scanner` | Gate device client: enrol, scan, verify signature offline, queue and sync | Mint tickets; trust its own result as final |
-| `apps/api` | HTTP entry, middleware, module registry, adapters wiring | Contain business rules (those live in `services/*`) |
-| `services/*` | Module logic behind interfaces: routes spec, service, repository, ports | Import another module's repository or tables |
-| `packages/validation` | Zod request/response contracts, source of OpenAPI | Import server code |
-| `packages/shared` | `AppError`, route spec types, `Db` port, QR token codec (WebCrypto only) | Import Node-only APIs (it runs in browsers) |
-| `packages/config` | Environment schema; fail-fast | Hold secrets |
+| `backend/src/app.ts`, `server.ts`, `lambda.ts`, `compose.ts` | App factory, local server entry, Lambda entry, adapter wiring | Contain business rules (those live in `modules/*`) |
+| `backend/src/middleware` | Auth guard types, error envelope, route-spec request pipeline | Contain business rules |
+| `backend/src/modules/*` | Module logic behind interfaces: `routes.ts` (route specs), `schemas.ts` (zod contracts, source of OpenAPI), service, repository, ports | Import another module's repository or tables |
+| `backend/src/shared` | `AppError`, route spec types, shared types and zod primitives, QR token codec, AWS adapters | Import module code |
+| `backend/src/database` | `Db` port and the `pg` implementation | Hold SQL for a specific module |
+| `frontend/` | Reserved for the future UI (currently empty) | — |
+| `backend/src/config` | Environment schema; fail-fast | Hold secrets |
 
-Dependency direction: `types` ← `validation` ← `shared` ← `services` ← `apps/api`. `apps/web` and `apps/scanner` use `types`, `validation`, `ui` (and `shared` in the scanner). `npm run check:cycles` enforces no cycles.
+Dependency direction: `shared`, `config`, `database` ← `modules/*` ← `middleware`, `app.ts` ← `server.ts`, `lambda.ts`. `npm run check:cycles` (in `backend/`) enforces no cycles.
 
 ## Module boundaries
 
@@ -37,11 +37,11 @@ A module exposes: a `ModuleDefinition` (route specs), service/repository/port in
 1. **Port call** (synchronous, same transaction not shared): e.g. `gates` → `TicketVerifier` (implemented by `ticketing`); `poster-ai` → `ConfirmedEventUpdater` (implemented by `events`).
 2. **Domain event** via the outbox (asynchronous): e.g. `event.updated` → notifications fan-out, knowledge refresh.
 
-Table ownership is listed in each `services/*/README.md` and in `DATABASE_DESIGN.md`. Analytics is the only module allowed read-only access across tables, through rollups/views.
+Table ownership is listed in each `backend/src/modules/*/README.md` and in `DATABASE_DESIGN.md`. Analytics is the only module allowed read-only access across tables, through rollups/views.
 
 ## Request pipeline
 
-`apps/api/src/platform/register-routes.ts` turns each `RouteSpec` into a Fastify route:
+`backend/src/middleware/register-routes.ts` turns each `RouteSpec` into a Fastify route:
 
 1. Rate limit (global; stricter per route where declared).
 2. Authenticate (`AuthProvider` → `Principal`: user with roles, or scanner device).
@@ -67,7 +67,7 @@ Live rooms (Module 07) use WebSocket frames (`message`, `question`, `poll`, `mod
 | --- | --- | --- |
 | Modular monolith | One team, strong transactional needs (capacity, scans), simple ops | A module needs independent scaling (likely `poster-ai` workers first) |
 | PostgreSQL, not DynamoDB | Atomic capacity updates, composite FKs for isolation, relational analytics | Write volume exceeds a single primary |
-| Contracts in `packages/validation`, not per service | Web and scanner need the same schemas | — |
+| Contracts in each module's `schemas.ts` | OpenAPI is generated from them; clients consume the generated documents | — |
 | Ed25519 signed QR tokens, verify with public keys | Scanners can verify offline without holding a secret | Browser support for Ed25519 WebCrypto is insufficient on target devices |
 | Route specs as data, OpenAPI generated | One source of truth for routing, auth, validation, docs | — |
 | Fastify + zod, no ORM | Few dependencies; SQL stays visible for concurrency-critical statements | Query volume makes a query builder worthwhile |

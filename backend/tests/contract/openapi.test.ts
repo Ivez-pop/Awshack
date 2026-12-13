@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { GATE_FLOW_OPERATION_IDS } from '../../src/modules/gates/gate-flow';
+import { generate } from '../../scripts/generate-openapi';
+
+const dir = join(import.meta.dirname, '../../../docs/api/openapi');
+const committed = (f: string) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
+const { all, perModule } = generate();
+
+describe('OpenAPI documents', () => {
+  it('are in sync with route specs (run `npm run openapi` after changing routes)', () => {
+    expect(committed('openapi.json')).toEqual(JSON.parse(JSON.stringify(all)));
+    for (const { file, doc } of perModule) expect(committed(file), file).toEqual(JSON.parse(JSON.stringify(doc)));
+  });
+  it('produces one file per module', () => {
+    expect(perModule).toHaveLength(11);
+  });
+  it('describes every operation with auth, responses and implementation status', () => {
+    for (const [path, item] of Object.entries(all.paths)) {
+      for (const [method, op] of Object.entries(item as Record<string, any>)) {
+        const where = `${method} ${path}`;
+        expect(op.operationId, where).toBeTruthy();
+        expect(op.security, where).toBeDefined();
+        expect(['implemented', 'specified'], where).toContain(op['x-implementation-status']);
+        expect(Object.keys(op.responses), where).toEqual(expect.arrayContaining(['429', '500']));
+        if (op.security.length) expect(op.responses['401'], where).toBeDefined();
+        if (op['x-implementation-status'] === 'specified') expect(op.responses['501'], where).toBeDefined();
+        for (const p of op.parameters.filter((x: any) => x.in === 'path')) expect(path).toContain(`{${p.name}}`);
+      }
+    }
+  });
+  it('marks exactly the platform and gate-flow endpoints as implemented', () => {
+    const implemented = Object.values(all.paths).flatMap((i) => Object.values(i as Record<string, any>)).filter((o) => o['x-implementation-status'] === 'implemented').map((o) => o.operationId);
+    expect(implemented.sort()).toEqual([...GATE_FLOW_OPERATION_IDS, 'platform.health', 'platform.ready'].sort());
+  });
+  it('uses a schema reference-free, valid OpenAPI 3.1 skeleton', () => {
+    expect(all.openapi).toBe('3.1.0');
+    expect(JSON.stringify(all)).not.toContain('"$schema"');
+  });
+});

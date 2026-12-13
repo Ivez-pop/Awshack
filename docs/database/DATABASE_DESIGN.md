@@ -1,11 +1,11 @@
 # Database design
 
-PostgreSQL 15+, single schema, SQL migrations in `infrastructure/database/migrations`. The migration is executed against an embedded PostgreSQL in `tests/database/schema.test.ts`, so the invariants below are verified, not just described.
+PostgreSQL 15+, single schema, SQL migrations in `infrastructure/database/migrations`. The migration is executed against an embedded PostgreSQL in `backend/tests/database/schema.test.ts`, so the invariants below are verified, not just described.
 
 ## Conventions
 
 - UUID primary keys (`gen_random_uuid()`), `timestamptz` everywhere, `citext` for emails.
-- Enumerations are `CHECK (col IN (...))`, mirroring `packages/types` (checked by `enums-in-sync.test.ts`).
+- Enumerations are `CHECK (col IN (...))`, mirroring `backend/src/shared/types.ts` (checked by `enums-in-sync.test.ts`).
 - Composite foreign keys `(child_id, event_id) → parent(id, event_id)` keep related rows inside one event. This is the structural basis of event isolation.
 - Audit and scan rows are append-only or idempotent by construction.
 - No PII beyond email, display name and optional enrolment number. Fabricated data only in tests and fixtures.
@@ -49,7 +49,7 @@ Capacity is claimed with one conditional statement inside the registration trans
 UPDATE ticket_types SET registered_count = registered_count + 1
  WHERE id = $1 AND registered_count < capacity RETURNING id;
 ```
-Zero rows ⇒ insert the registration as `waitlisted` plus a `waitlist_entries` row. Never read-then-write. `CHECK (registered_count <= capacity)` is the backstop (tested: an unconditional increment past capacity fails). `events.capacity/registered_count` provides an optional event-wide cap using the same pattern; both updates run in one transaction, taking row locks in a fixed order (event row, then ticket-type row) to avoid deadlocks. Cancellation decrements and promotes the lowest `waitlist_entries.seq` in the same transaction (`FOR UPDATE SKIP LOCKED`). Concurrency under real parallel connections is listed in `tests/pending` (the embedded engine is single-connection).
+Zero rows ⇒ insert the registration as `waitlisted` plus a `waitlist_entries` row. Never read-then-write. `CHECK (registered_count <= capacity)` is the backstop (tested: an unconditional increment past capacity fails). `events.capacity/registered_count` provides an optional event-wide cap using the same pattern; both updates run in one transaction, taking row locks in a fixed order (event row, then ticket-type row) to avoid deadlocks. Cancellation decrements and promotes the lowest `waitlist_entries.seq` in the same transaction (`FOR UPDATE SKIP LOCKED`). Concurrency under real parallel connections is listed in `backend/tests/pending` (the embedded engine is single-connection).
 
 `registrations` has a partial unique index `(event_id, user_id) WHERE status <> 'cancelled'` (one live registration per person) and `(user_id, idempotency_key)` so client retries cannot double-register.
 
@@ -111,7 +111,7 @@ The gate flow stores its data in one DynamoDB table instead of PostgreSQL; the P
 
 Access patterns are all by key or `begins_with` on one partition (list gates, list tickets for export, headcount = gates). No GSIs.
 
-Invariants (tested against DynamoDB Local in `apps/api/test/gate-flow.test.ts`):
+Invariants (tested against DynamoDB Local in `backend/tests/api/gate-flow.test.ts`):
 - **Scan once only:** entry is a transaction `[ticket: state = issued → inside] + [gate: counter +1, capacity check] + [scan record: attribute_not_exists]`. Eight concurrent scans of one ticket → exactly one admitted.
 - **Idempotent scans:** the scan record is written in the same transaction; a replay returns the stored outcome (and a lost race is resolved by reading it).
 - **Headcount cannot drift:** counters change only inside that transaction.

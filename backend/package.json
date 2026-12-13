@@ -1,0 +1,50 @@
+{
+  "name": "campus-events-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Campus event management and intelligent entry platform: backend API.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "nodemon",
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --external:fastify --external:@fastify/* --external:pg --external:zod --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=dist/server.js",
+    "build:lambda": "esbuild src/lambda.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=dist-lambda/index.mjs",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "openapi": "tsx scripts/generate-openapi.ts",
+    "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
+    "check:cycles": "madge --circular --extensions ts --ts-config tsconfig.json src scripts",
+    "verify": "tsx scripts/verify-repo.ts && npm run check:cycles && npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1189.0",
+    "@aws-sdk/client-kms": "^3.1189.0",
+    "@aws-sdk/client-sesv2": "^3.1189.0",
+    "@aws-sdk/lib-dynamodb": "^3.1189.0",
+    "@fastify/aws-lambda": "^6.4.2",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "aws-jwt-verify": "^5.2.1",
+    "fastify": "^5.12.9",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "esbuild": "^0.28.2",
+    "madge": "^8.0.0",
+    "nodemon": "^3.1.14",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

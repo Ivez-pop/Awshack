@@ -7,4 +7,4 @@ coverage/
 *.pem
 *.key
 .DS_Store
-dist-lambda/
+dynamodb-local-metadata.json
