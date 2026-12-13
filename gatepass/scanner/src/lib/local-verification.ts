@@ -9,9 +9,9 @@ export type LocalDecision =
   | { result: Exclude<ScanResult, 'accepted'> };
 
 /**
- * Offline check of a QR token: signature, expiry and event only.
+ * Offline check of a QR token: signature, expiry and event, plus (in the engine) the gate's ticket-type allocation and the synced revocation list.
  * NOT covered here (documented in docs/security/SECURITY.md "Offline limits"): revocation after the last
- * sync, duplicate scans at other gates, and gate/ticket-type allocation. The server re-checks everything on sync.
+ * sync, duplicate scans at other gates, and allocation changes since the last sync. The server re-checks everything on sync.
  */
 export async function verifyLocally(token: string, ctx: { keys: Record<string, CryptoKey>; eventId: string; nowSeconds: number }): Promise<LocalDecision> {
   const r = await verifyTicketToken(token, { keys: ctx.keys, nowSeconds: ctx.nowSeconds, expectedEventId: ctx.eventId });

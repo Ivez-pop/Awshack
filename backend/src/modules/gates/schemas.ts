@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { CONFLICT_KINDS, CONFLICT_STATUSES, GATE_STATUSES, SCAN_DIRECTIONS, SCAN_METHODS, SCAN_RESULTS } from '../../shared/types';
+import { ticketTypeIdOf } from '../ticketing/schemas';
 import { IdSchema, IsoDateTime, UserIdSchema } from '../../shared/validation';
+
+/** A gate with no allocation admits every ticket type. `tt` is the ticket type from a verified QR token. Shared by the server and the offline scanner. */
+export const gateAllowsTicketType = (allowed: readonly string[] | undefined, tt: string) => !allowed?.length || allowed.includes(ticketTypeIdOf(tt));
 
 export const GateSchema = z.object({
   id: IdSchema, eventId: IdSchema, name: z.string(), capacity: z.number().int().nullable(),
@@ -55,6 +59,9 @@ export const ScanAuditSchema = z.object({
 });
 export const CertificateSchema = z.object({
   id: IdSchema, eventId: IdSchema, userId: UserIdSchema, verificationCode: z.string(), issuedAt: IsoDateTime, downloadUrl: z.url().nullable(),
+  eventTitle: z.string().optional(),
 });
+/** What anyone holding a verification code may see. Deliberately no email, user id or ticket id. */
+export const CertificateVerificationSchema = z.object({ valid: z.literal(true), eventTitle: z.string(), holderName: z.string(), issuedAt: IsoDateTime });
 export const IssueCertificatesBody = z.object({ minimumAttendanceMinutes: z.number().int().min(0).default(0) });
 export const DeviceConfigSchema = z.object({ gate: GateSchema, serverTime: IsoDateTime, syncIntervalSeconds: z.number().int() });

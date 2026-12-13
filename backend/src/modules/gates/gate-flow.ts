@@ -4,13 +4,14 @@ import { AppError, signTicketToken, verifyTicketToken } from '../../shared';
 import type { Handler, HandlerMap } from '../../shared';
 import type { CreateEventBody, ParticipantImportBody } from '../events';
 import type * as gates from './schemas';
+import { gateAllowsTicketType } from './schemas';
 import type * as tickets from '../ticketing/schemas';
 import type { Principal } from '../../shared/types';
 import type { KmsTicketSigner, TicketMailer } from '../ticketing';
 import type { z } from 'zod';
 import { DEVICE_TOKEN_PREFIX } from '../../shared/aws/cognito-auth';
 import { parseParticipants } from '../../shared/aws/participants-csv';
-import type { ConflictItem, GateFlowStore } from '../../shared/aws/store';
+import type { ConflictItem, GateFlowStore, GateItem } from '../../shared/aws/store';
 import { sha256Hex } from '../../shared/aws/store';
 import type { Direction, ScanRecord, ScanResult } from '../../shared/aws/store';
 
@@ -36,6 +37,8 @@ export const GATE_FLOW_OPERATION_IDS = [
   'gates.enrollDevice', 'gates.getDeviceConfig', 'gates.submitScan', 'gates.syncScans', 'gates.headcount', 'gates.exportAttendance',
   'ticketing.getVerificationKeys', 'ticketing.getOfflineSnapshot', 'gates.manualAttendance',
   'gates.listConflicts', 'gates.resolveConflict', 'gates.scanAuditLog', 'ticketing.revokeTicket',
+  'gates.update', 'gates.setTicketTypes', 'gates.assignVolunteer', 'gates.unassignVolunteer',
+  'gates.issueCertificates', 'gates.listMyCertificates', 'gates.verifyCertificate',
 ] as const;
 
 /** Handlers for the serverless gate flow only. Every other operationId stays unregistered (HTTP 501). */
@@ -54,8 +57,9 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     };
   };
 
-  const gateView = (g: { gateId: string; eventId: string; name: string; capacity: number | null; status: 'open' | 'closed' }) =>
-    ({ id: g.gateId, eventId: g.eventId, name: g.name, capacity: g.capacity, status: g.status, ticketTypeIds: [], volunteerIds: [] });
+  const gateView = (g: GateItem, volunteerIds: string[] = []) =>
+    ({ id: g.gateId, eventId: g.eventId, name: g.name, capacity: g.capacity, status: g.status, ticketTypeIds: g.ticketTypeIds ?? [], volunteerIds });
+  const volunteersOf = async (g: GateItem) => gateView(g, (await store.listVolunteers(g.eventId)).filter((v) => v.gateId === g.gateId).map((v) => v.userId));
 
   const importParticipants: Handler = async ({ params, body }) => {
     const b = body as Body<typeof ParticipantImportBody>;
@@ -123,35 +127,42 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   };
 
   /** Verifies the QR token, then admits at most once. `at` is the instant used for the expiry check. */
-  async function processScan(p: Extract<Principal, { kind: 'device' }>, s: Body<typeof gates.ScanSubmission>, at: Date): Promise<ScanRecord> {
+  async function processScan(p: Extract<Principal, { kind: 'device' }>, s: Body<typeof gates.ScanSubmission>, at: Date, gateOf: () => Promise<GateItem | null>): Promise<ScanRecord> {
     const base = { scanId: s.scanId, eventId: p.eventId, gateId: p.gateId, deviceId: p.deviceId, direction: s.direction as Direction, method: s.method, scannedAt: s.scannedAt, localResult: s.localResult };
     const prior = await store.getScan(p.eventId, s.scanId);
     if (prior) return prior;
-    const v = await verifyTicketToken(s.qrToken, { keys: await d.signer.verificationKeys(), nowSeconds: Math.floor(at.getTime() / 1000), expectedEventId: p.eventId });
+    // Leaving is never refused for expiry: someone inside an expired ticket must still be counted out, or the headcount stays wrong.
+    const v = await verifyTicketToken(s.qrToken, { keys: await d.signer.verificationKeys(), nowSeconds: s.direction === 'exit' ? 0 : Math.floor(at.getTime() / 1000), expectedEventId: p.eventId });
     if (!v.ok) {
       const result: ScanResult = v.reason === 'expired' ? 'expired' : v.reason === 'wrong_event' ? 'wrong_event' : 'invalid_signature';
       return store.recordRejected({ ...base, ticketId: null, result, receivedAt: now().toISOString() });
     }
+    // Allocation is read from the device's own gate (credential) and the ticket type from the verified token; nothing comes from the request body.
+    if (s.direction === 'entry' && !gateAllowsTicketType((await gateOf())?.ticketTypeIds, v.payload.tt)) {
+      return store.recordRejected({ ...base, ticketId: v.payload.tid, result: 'wrong_gate', receivedAt: now().toISOString() });
+    }
     return store.admit({ ...base, ticketId: v.payload.tid });
   }
+  const gateLoader = (p: Extract<Principal, { kind: 'device' }>) => { let g: Promise<GateItem | null> | undefined; return () => (g ??= store.getGate(p.eventId, p.gateId)); };
   const outcome = (r: ScanRecord) => ({ scanId: r.scanId, result: r.result, ...(r.duplicateOfScanId ? { duplicateOfScanId: r.duplicateOfScanId } : {}), ...(r.conflictId ? { conflictId: r.conflictId } : {}) });
 
   const submitScan: Handler = async ({ principal, body }) => {
     const p = device(principal);
     const s = body as Body<typeof gates.ScanSubmission>;
     // Online scans are judged at server time; the device clock is not trusted for expiry here.
-    return outcome(await processScan(p, s, now()));
+    return outcome(await processScan(p, s, now(), gateLoader(p)));
   };
 
   const syncScans: Handler = async ({ principal, body }) => {
     const p = device(principal);
     const batch = (body as Body<typeof gates.SyncScansBody>).scans.slice().sort((a, b) => Date.parse(a.scannedAt) - Date.parse(b.scannedAt));
     const outcomes = [];
+    const gateOf = gateLoader(p);
     for (const s of batch) {
       // Offline scans are judged at the earlier of device time and server time: a ticket valid when scanned stays valid,
       // but a device clock set into the future cannot extend expiry. (Device clock is otherwise untrusted.)
       const at = new Date(Math.min(Date.parse(s.scannedAt), now().getTime()));
-      outcomes.push(outcome(await processScan(p, s, at)));
+      outcomes.push(outcome(await processScan(p, s, at, gateOf)));
     }
     return { outcomes };
   };
@@ -169,7 +180,9 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     if (!ticket) throw new AppError('NOT_FOUND', 'Participant not found for this event.');
     const at = now();
     const rec = { scanId: randomUUID(), eventId, gateId: params.gateId!, deviceId: null, ticketId: ticket.ticketId, direction: b.direction as Direction, method: 'manual' as const, scannedAt: at.toISOString(), reason: b.reason, actorSub: u.userId };
-    if (Date.parse(ticket.expiresAt) <= at.getTime()) return outcome(await store.recordRejected({ ...rec, result: 'expired', receivedAt: at.toISOString() }));
+    // Manual entries have no token; the ticket record only carries the implicit general type.
+    if (b.direction === 'entry' && !gateAllowsTicketType((await store.getGate(eventId, params.gateId!))?.ticketTypeIds, 'general')) return outcome(await store.recordRejected({ ...rec, result: 'wrong_gate', receivedAt: at.toISOString() }));
+    if (b.direction === 'entry' && Date.parse(ticket.expiresAt) <= at.getTime()) return outcome(await store.recordRejected({ ...rec, result: 'expired', receivedAt: at.toISOString() }));
     return outcome(await store.admit(rec));
   };
 
@@ -216,7 +229,68 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     return { ok: true };
   };
 
-  const headcount: Handler = ({ params }) => store.headcount(params.eventId!);
+  /** Owners and admins see the event; a volunteer sees only the gates they are assigned to (totals recomputed from those gates). */
+  const headcount: Handler = async ({ principal, params }) => {
+    const u = user(principal);
+    const eventId = params.eventId!;
+    if (u.roles.includes('admin') || (await store.getEvent(eventId))?.ownerSub === u.userId) return store.headcount(eventId);
+    const mine = new Set((await store.listVolunteers(eventId)).filter((v) => v.userId === u.userId).map((v) => v.gateId));
+    const gates = (await store.listGates(eventId)).filter((g) => mine.has(g.gateId));
+    const inside = gates.reduce((n, g) => n + g.inside, 0), entries = gates.reduce((n, g) => n + g.entries, 0);
+    return { eventId, inside, totalEntries: entries, totalExits: entries - inside, byGate: gates.map((g) => ({ gateId: g.gateId, inside: g.inside, capacity: g.capacity })), asOf: now().toISOString() };
+  };
+
+  const updateGate: Handler = async ({ params, body }) => {
+    const b = body as Body<typeof gates.UpdateGateBody>;
+    const eventId = await store.getGateEventId(params.gateId!);
+    const r = eventId ? await store.updateGate(eventId, params.gateId!, b) : null;
+    if (!r) throw new AppError('NOT_FOUND', 'Gate not found.');
+    if (r === 'below_inside') throw new AppError('CONFLICT', 'Capacity cannot be lower than the number of people currently inside.');
+    return volunteersOf(r);
+  };
+  const setTicketTypes: Handler = async ({ params, body }) => {
+    const eventId = await store.getGateEventId(params.gateId!);
+    const g = eventId ? await store.setGateTicketTypes(eventId, params.gateId!, (body as Body<typeof gates.GateTicketTypesBody>).ticketTypeIds) : null;
+    if (!g) throw new AppError('NOT_FOUND', 'Gate not found.');
+    return volunteersOf(g);
+  };
+  const volunteerChange = (assign: boolean): Handler => async ({ principal, params }) => {
+    const u = user(principal);
+    const eventId = await store.getGateEventId(params.gateId!);
+    const g = eventId ? await store.getGate(eventId, params.gateId!) : null;
+    if (!eventId || !g) throw new AppError('NOT_FOUND', 'Gate not found.');
+    if (assign) await store.assignVolunteer(eventId, g.gateId, params.userId!, u.userId, now().toISOString());
+    else await store.unassignVolunteer(eventId, g.gateId, params.userId!);
+    return volunteersOf(g);
+  };
+
+  /**
+   * One certificate per attended ticket, once: re-running never changes a code already handed out. Attended = entered and not revoked;
+   * time on site runs from entry to exit (or now, if still inside). shortcut: only self-registered tickets (they have a user to list the
+   * certificate for); CSV-imported attendees get none. Upgrade when certificate delivery by email exists.
+   */
+  const issueCertificates: Handler = async ({ params, body }) => {
+    const minMs = (body as Body<typeof gates.IssueCertificatesBody>).minimumAttendanceMinutes * 60_000;
+    const event = await store.getEvent(params.eventId!);
+    if (!event) throw new AppError('NOT_FOUND', 'Event not found.');
+    const at = now();
+    for (const t of await store.listTickets(event.eventId)) {
+      if (!t.enteredAt || t.revoked || !t.userId) continue;
+      if ((t.exitedAt ? Date.parse(t.exitedAt) : at.getTime()) - Date.parse(t.enteredAt) < minMs) continue;
+      await store.issueCertificate({ certId: randomUUID(), eventId: event.eventId, ticketId: t.ticketId, userId: t.userId, holderName: t.name, eventTitle: event.title, verificationCode: randomBytes(12).toString('base64url'), issuedAt: at.toISOString() });
+    }
+    return { ok: true };
+  };
+  const myCertificates: Handler = async ({ principal }) => ({
+    items: (await store.listUserCertificates(user(principal).userId)).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))
+      .map((c) => ({ id: c.certId, eventId: c.eventId, userId: c.userId, verificationCode: c.verificationCode, issuedAt: c.issuedAt, downloadUrl: null, eventTitle: c.eventTitle })),
+    nextCursor: null,
+  });
+  const verifyCertificate: Handler = async ({ params }) => {
+    const c = await store.getCertificateByCode(params.code!);
+    if (!c) throw new AppError('NOT_FOUND', 'No certificate matches this code.');
+    return { valid: true, eventTitle: c.eventTitle, holderName: c.holderName, issuedAt: c.issuedAt };
+  };
 
   const exportAttendance: Handler = async ({ params }) => {
     const tickets = await store.listTickets(params.eventId!);
@@ -231,9 +305,10 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   };
   const offlineSnapshot: Handler = async (ctx) => {
     const { keys } = (await verificationKeys(ctx)) as { keys: unknown[] };
-    // No revocation feature exists in this flow, so the revocation list is always empty (documented limitation).
     const revokedTicketIds = (await store.listTickets(ctx.params.eventId!)).filter((t) => t.revoked).map((t) => t.ticketId);
-    return { eventId: ctx.params.eventId!, generatedAt: now().toISOString(), revokedTicketIds, allowedTicketTypeIds: [], keys };
+    // The device's own gate (from its credential) decides which ticket types it may admit; empty = all.
+    const gate = await store.getGate(device(ctx.principal).eventId, device(ctx.principal).gateId);
+    return { eventId: ctx.params.eventId!, generatedAt: now().toISOString(), revokedTicketIds, allowedTicketTypeIds: gate?.ticketTypeIds ?? [], keys };
   };
 
   return {
@@ -244,7 +319,17 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
       const b = body as Body<typeof gates.CreateGateBody>;
       return gateView(await store.createGate(params.eventId!, { name: b.name, capacity: b.capacity ?? null }));
     },
-    'gates.list': async ({ params }) => ({ items: (await store.listGates(params.eventId!)).map(gateView), nextCursor: null }),
+    'gates.list': async ({ params }) => {
+      const [list, vols] = await Promise.all([store.listGates(params.eventId!), store.listVolunteers(params.eventId!)]);
+      return { items: list.map((g) => gateView(g, vols.filter((v) => v.gateId === g.gateId).map((v) => v.userId))), nextCursor: null };
+    },
+    'gates.update': updateGate,
+    'gates.setTicketTypes': setTicketTypes,
+    'gates.assignVolunteer': volunteerChange(true),
+    'gates.unassignVolunteer': volunteerChange(false),
+    'gates.issueCertificates': issueCertificates,
+    'gates.listMyCertificates': myCertificates,
+    'gates.verifyCertificate': verifyCertificate,
     'gates.createEnrollmentCode': enrollmentCode,
     'gates.enrollDevice': enrollDevice,
     'gates.getDeviceConfig': deviceConfig,

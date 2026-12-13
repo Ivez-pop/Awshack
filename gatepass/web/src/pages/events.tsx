@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Card, EmptyState, ErrorState, Field, LoadingState } from '@cep/ui';
 import { CreateEventBody } from '@contracts/modules/events/schemas';
-import { CreateGateBody, HeadcountSchema, ManualAttendanceBody } from '@contracts/modules/gates/schemas';
+import { CreateGateBody, GateSchema, HeadcountSchema, ManualAttendanceBody } from '@contracts/modules/gates/schemas';
 import type { ParticipantImportReport } from '@contracts/modules/events/schemas';
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
@@ -44,6 +44,7 @@ export function EventWorkspacePage() {
       <Publish eventId={eventId} />
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
+      <Certificates eventId={eventId} />
       <ManualAttendance eventId={eventId} />
       <Conflicts eventId={eventId} />
       <AuditLog eventId={eventId} />
@@ -121,6 +122,7 @@ function Gates({ eventId }: { eventId: string }) {
           <strong>{g.name}</strong> · {g.status}{g.capacity ? ` · capacity ${g.capacity}` : ''}{' '}
           <Button variant="ghost" type="button" onClick={() => void enrol(g.id)}>Device enrolment code</Button>
           {codes[g.id] && <> <code style={{ fontSize: '1.25rem' }}>{codes[g.id]!.code}</code> (valid until {new Date(codes[g.id]!.expiresAt).toLocaleTimeString()}, single use)</>}
+          <GateAccess gate={g} onChange={reload} />
         </p>
       ))}
       {codeError && <ErrorState title="Could not create code" message={codeError} />}
@@ -130,6 +132,53 @@ function Gates({ eventId }: { eventId: string }) {
         {submitError && <ErrorState title="Could not create gate" message={submitError} />}
         <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Create gate'}</Button>
       </form>
+    </Card>
+  );
+}
+
+type GateView = z.infer<typeof GateSchema>;
+
+/** Ticket-type allocation (blank = every type) and volunteer assignment for one gate. Volunteers are identified by their user id. */
+function GateAccess({ gate, onChange }: { gate: GateView; onChange: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  async function run(f: () => Promise<unknown>) {
+    setError(null);
+    try { await f(); onChange(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); }
+  }
+  const ids = (v: string) => v.split(/[\s,]+/).filter(Boolean);
+  return (
+    <details>
+      <summary>Ticket types and volunteers</summary>
+      <form onSubmit={(e) => { e.preventDefault(); const v = String(new FormData(e.currentTarget).get('types') ?? ''); void run(() => flow.setGateTicketTypes(gate.id, ids(v))); }}>
+        <Field label="Allowed ticket type ids (blank = all)" name="types" defaultValue={gate.ticketTypeIds.join(', ')} />
+        <Button type="submit" variant="ghost">Save allocation</Button>
+      </form>
+      <ul>
+        {gate.volunteerIds.map((u) => <li key={u}><code>{u}</code> <Button type="button" variant="ghost" onClick={() => void run(() => flow.unassignVolunteer(gate.id, u))}>Remove</Button></li>)}
+      </ul>
+      <form onSubmit={(e) => { const f = e.currentTarget; e.preventDefault(); const v = String(new FormData(f).get('volunteer') ?? '').trim(); if (v) void run(async () => { await flow.assignVolunteer(gate.id, v); f.reset(); }); }}>
+        <Field label="Assign volunteer (user id)" name="volunteer" autoComplete="off" />
+        <Button type="submit" variant="ghost">Assign</Button>
+      </form>
+      {error && <ErrorState title="Could not update gate" message={error} />}
+    </details>
+  );
+}
+
+function Certificates({ eventId }: { eventId: string }) {
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  async function issue(form: HTMLFormElement) {
+    const minutes = Number(new FormData(form).get('minutes') || 0);
+    try { await flow.issueCertificates(eventId, minutes); setMsg({ ok: true, text: 'Certificates issued to attendees who registered themselves. They appear under “My certificates”.' }); }
+    catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Request failed' }); }
+  }
+  return (
+    <Card title="Attendance certificates">
+      <form onSubmit={(e) => { e.preventDefault(); void issue(e.currentTarget); }}>
+        <Field label="Minimum minutes on site" name="minutes" type="number" defaultValue="0" />
+        <Button type="submit">Issue certificates</Button>
+      </form>
+      {msg && (msg.ok ? <p role="status">{msg.text}</p> : <ErrorState title="Could not issue certificates" message={msg.text} />)}
     </Card>
   );
 }

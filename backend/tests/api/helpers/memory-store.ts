@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GateFlowStore, conflictKindFor, sha256Hex } from '../../../src/shared/aws/store';
-import type { ConflictItem, DeviceItem, EventItem, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
+import type { CertificateItem, ConflictItem, DeviceItem, EventItem, GateItem, ScanRecord, TicketItem } from '../../../src/shared/aws/store';
 
 /**
  * In-memory stand-in for GateFlowStore (same public methods and results as the DynamoDB version) so the real Fastify app can run
@@ -16,6 +16,8 @@ export class MemoryGateFlowStore {
   private tokens = new Map<string, { deviceId: string; eventId: string; gateId: string; status: string }>();
   private scans = new Map<string, ScanRecord>();
   private conflicts = new Map<string, ConflictItem>();
+  private volunteers = new Map<string, { gateId: string; userId: string; eventId: string }>();
+  private certs = new Map<string, CertificateItem>();
 
   async createEvent(e: Omit<EventItem, 'eventId' | 'createdAt' | 'status' | 'version'>) {
     const item: EventItem = { ...e, eventId: randomUUID(), createdAt: new Date().toISOString(), status: 'draft', version: 1 };
@@ -32,6 +34,30 @@ export class MemoryGateFlowStore {
   async listGates(eventId: string) { return [...this.gates.values()].filter((g) => g.eventId === eventId); }
   async getGateEventId(gateId: string) { return this.gates.get(gateId)?.eventId ?? null; }
   async getGate(eventId: string, gateId: string) { const g = this.gates.get(gateId); return g && g.eventId === eventId ? g : null; }
+
+  async updateGate(eventId: string, gateId: string, p: { name?: string; capacity?: number; status?: 'open' | 'closed' }) {
+    const g = await this.getGate(eventId, gateId);
+    if (!g) return null;
+    if (p.capacity !== undefined && g.inside > p.capacity) return 'below_inside' as const;
+    Object.assign(g, p);
+    return g;
+  }
+  async setGateTicketTypes(eventId: string, gateId: string, ids: string[]) {
+    const g = await this.getGate(eventId, gateId);
+    if (g) g.ticketTypeIds = [...new Set(ids)];
+    return g;
+  }
+  async assignVolunteer(eventId: string, gateId: string, userId: string) { this.volunteers.set(`${gateId}#${userId}`, { gateId, userId, eventId }); }
+  async unassignVolunteer(_eventId: string, gateId: string, userId: string) { this.volunteers.delete(`${gateId}#${userId}`); }
+  async listVolunteers(eventId: string) { return [...this.volunteers.values()].filter((v) => v.eventId === eventId); }
+  async isVolunteerAssigned(_eventId: string, gateId: string, userId: string) { return this.volunteers.has(`${gateId}#${userId}`); }
+  async issueCertificate(c: CertificateItem) {
+    if ([...this.certs.values()].some((x) => x.ticketId === c.ticketId)) return false;
+    this.certs.set(c.verificationCode, c);
+    return true;
+  }
+  async getCertificateByCode(code: string) { return this.certs.get(code) ?? null; }
+  async listUserCertificates(userId: string) { return [...this.certs.values()].filter((c) => c.userId === userId); }
 
   async addParticipant(eventId: string, p: { email: string; name: string; expiresAt: string }) {
     const key = `${eventId}|${sha256Hex(p.email)}`;

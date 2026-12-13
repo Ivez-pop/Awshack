@@ -18,7 +18,7 @@ export interface ScannerApi {
   /** Everything a phone needs to judge tickets with no network: signing keys and the revoked ticket ids. Refreshed on every sync. */
   fetchSnapshot(eventId: string): Promise<OfflineSnapshot>;
 }
-export interface OfflineSnapshot { keys: { kid: string; publicKey: string }[]; revokedTicketIds: string[]; generatedAt: string }
+export interface OfflineSnapshot { keys: { kid: string; publicKey: string }[]; revokedTicketIds: string[]; allowedTicketTypeIds?: string[]; generatedAt: string }
 
 /** A request that outlives its timeout counts as offline, so a hung connection falls back to the local decision instead of freezing the door. */
 export const DEFAULT_TIMEOUTS = { scanMs: 4000, syncMs: 20_000, readMs: 10_000 };
@@ -48,7 +48,7 @@ export function createScannerApi(baseUrl: string, getToken: () => string | null,
     syncScans: async (scans) => gates.SyncScansResult.parse(await call('POST', '/v1/scans/sync', { scans }, timeouts.syncMs)).outcomes,
     fetchSnapshot: async (eventId) => {
       const s = ticketing.OfflineSnapshotSchema.parse(await call('GET', `/v1/events/${eventId}/offline-snapshot`));
-      return { keys: s.keys.map((k) => ({ kid: k.kid, publicKey: k.publicKey })), revokedTicketIds: s.revokedTicketIds, generatedAt: s.generatedAt };
+      return { keys: s.keys.map((k) => ({ kid: k.kid, publicKey: k.publicKey })), revokedTicketIds: s.revokedTicketIds, allowedTicketTypeIds: s.allowedTicketTypeIds, generatedAt: s.generatedAt };
     },
     fetchKeys: async (eventId) => ticketing.VerificationKeysSchema.parse(await call('GET', `/v1/events/${eventId}/ticket-verification-keys`)).keys,
   };

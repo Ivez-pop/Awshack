@@ -5,10 +5,12 @@ import { Button, Card, EmptyState, ErrorState, LoadingState } from '@cep/ui';
 import type { RegistrationSchema, TicketSchema } from '@contracts/modules/ticketing/schemas';
 import type { z } from 'zod';
 import { api } from '../api';
+import { gateFlowApi } from '../api/gate-flow';
 import { registrationApi } from '../api/registrations';
 import { useAsync } from '../api/use-async';
 
 const reg = registrationApi(api);
+const flow = gateFlowApi(api);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 
 export function EventPage() {
@@ -80,6 +82,42 @@ export function MyTicketsPage() {
           <Button variant="ghost" type="button" onClick={() => void cancel(r.id)}>Cancel registration</Button>
         </p>
       ))}
+    </div>
+  );
+}
+
+export function MyCertificatesPage() {
+  const load = useCallback((signal: AbortSignal) => flow.listMyCertificates(signal), []);
+  const { state, reload } = useAsync(load);
+  return (
+    <div>
+      <h1>My certificates</h1>
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load certificates" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && state.data.length === 0 && <EmptyState title="No certificates yet" />}
+      {state.status === 'success' && state.data.map((c) => (
+        <Card key={c.id} title={c.eventTitle ?? 'Attendance certificate'}>
+          <p>Issued {new Date(c.issuedAt).toLocaleDateString()}</p>
+          <p>Verify at <Link to={`/certificates/${encodeURIComponent(c.verificationCode)}`}>{`/certificates/${c.verificationCode}`}</Link></p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/** Public: anyone with the code sees event, holder name and date. Never an email. */
+export function VerifyCertificatePage() {
+  const { code = '' } = useParams();
+  const load = useCallback((signal: AbortSignal) => flow.verifyCertificate(code, signal), [code]);
+  const { state } = useAsync(load);
+  return (
+    <div>
+      <h1>Certificate check</h1>
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Not a valid certificate" message="No certificate matches this code." />}
+      {state.status === 'success' && (
+        <p role="status"><strong>Valid.</strong> {state.data.holderName} attended {state.data.eventTitle}. Issued {new Date(state.data.issuedAt).toLocaleDateString()}.</p>
+      )}
     </div>
   );
 }

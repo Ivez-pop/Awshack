@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CreateEventBody, EventSchema, ParticipantImportReport, ParticipantSchema } from '@contracts/modules/events/schemas';
-import { CreateGateBody, EnrollmentCodeSchema, GateSchema, HeadcountSchema, ManualAttendanceBody, ResolveConflictBody, ScanAuditSchema, ScanConflictSchema, ScanOutcome } from '@contracts/modules/gates/schemas';
+import { CertificateSchema, CertificateVerificationSchema, CreateGateBody, EnrollmentCodeSchema, GateSchema, HeadcountSchema, ManualAttendanceBody, ResolveConflictBody, ScanAuditSchema, ScanConflictSchema, ScanOutcome, UpdateGateBody } from '@contracts/modules/gates/schemas';
 import { RevokeTicketBody } from '@contracts/modules/ticketing/schemas';
 import { OkMessage } from '@contracts/shared/validation';
 import type { ApiClient } from './client';
@@ -12,6 +12,13 @@ import type { ApiClient } from './client';
 export const gateFlowApi = (api: ApiClient) => ({
   createEvent: (body: z.input<typeof CreateEventBody>) => api.request('POST', '/v1/events', { body, schema: EventSchema }),
   createGate: (eventId: string, body: z.input<typeof CreateGateBody>) => api.request('POST', `/v1/events/${eventId}/gates`, { body, schema: GateSchema }),
+  updateGate: (gateId: string, body: z.input<typeof UpdateGateBody>) => api.request('PATCH', `/v1/gates/${gateId}`, { body, schema: GateSchema }),
+  setGateTicketTypes: (gateId: string, ticketTypeIds: string[]) => api.request('PUT', `/v1/gates/${gateId}/ticket-types`, { body: { ticketTypeIds }, schema: GateSchema }),
+  assignVolunteer: (gateId: string, userId: string) => api.request('PUT', `/v1/gates/${gateId}/volunteers/${userId}`, { schema: GateSchema }),
+  unassignVolunteer: (gateId: string, userId: string) => api.request('DELETE', `/v1/gates/${gateId}/volunteers/${userId}`, { schema: GateSchema }),
+  issueCertificates: (eventId: string, minimumAttendanceMinutes: number) => api.request('POST', `/v1/events/${eventId}/certificates`, { body: { minimumAttendanceMinutes }, schema: OkMessage }),
+  listMyCertificates: (signal?: AbortSignal) => api.request('GET', '/v1/certificates/mine', { schema: z.array(CertificateSchema), signal }),
+  verifyCertificate: (code: string, signal?: AbortSignal) => api.request('GET', `/v1/certificates/verify/${encodeURIComponent(code)}`, { schema: CertificateVerificationSchema, signal }),
   listGates: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/gates`, { schema: z.array(GateSchema), signal }),
   importParticipants: (eventId: string, csv: string, dryRun: boolean) =>
     api.request('POST', `/v1/events/${eventId}/participants/import`, { body: { csv, dryRun }, schema: ParticipantImportReport }),
