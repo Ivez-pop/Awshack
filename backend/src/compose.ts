@@ -20,6 +20,10 @@ import { createAdminHandlers } from './modules/administration/admin-flow';
 import { assetUrlFor, createEventsHandlers, eventView } from './modules/events/events-flow';
 import { createAuthHandlers } from './modules/auth/auth-flow';
 import { createDdbAnalyticsHandlers } from './modules/analytics/ddb-flow';
+import type { ExportItem } from './modules/analytics/ddb-flow';
+import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
+import { CloudWatchActivity } from './shared/aws/activity-metrics';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { ProfileStore } from './shared/aws/profiles';
 import { NotificationStore } from './shared/aws/notifications';
 import { Notifier } from './modules/notifications/notifier';
@@ -82,7 +86,18 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       }),
       ...createEventsHandlers({ store, assets, notify }),
       ...createAuthHandlers({ users, profiles, admin }),
-      ...createAdminHandlers({ admin, store, users, notify }),
+      ...createAdminHandlers({
+        admin, store, users, notify,
+        activity: new CloudWatchActivity(new CloudWatchClient({ region: config.AWS_REGION }), { userPoolId: pool, clientId: client, functionName: process.env.AWS_LAMBDA_FUNCTION_NAME }),
+        counts: async (fromIso) => {
+          const evs = await store.listEvents();
+          const per = await Promise.all(evs.map(async (e) => ({
+            registrations: (await registrations.listForEvent(e.eventId)).filter((r) => r.createdAt >= fromIso).length,
+            scans: (await store.listScans(e.eventId)).filter((x) => x.receivedAt >= fromIso).length,
+          })));
+          return { registrations: per.reduce((n, p) => n + p.registrations, 0), scans: per.reduce((n, p) => n + p.scans, 0) };
+        },
+      }),
       ...createNotificationHandlers({ store: notifications, events: store, registrations, users, notifier, admin }),
       ...createAssistantHandlers(assistantDeps),
       ...createPosterHandlers({
@@ -95,7 +110,18 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       // Module 9: PostgreSQL rollups where a database is configured, otherwise computed from the DynamoDB table (the Lambda build).
       ...(db
         ? createAnalyticsHandlers(new AnalyticsService(new AnalyticsAccess(db), new PgAnalyticsRepository(db)))
-        : createDdbAnalyticsHandlers({ store, registrations, profiles, openReports: async () => (await admin.listReports({ limit: 100, status: 'open' })).items.length })),
+        : createDdbAnalyticsHandlers({
+          store, registrations, profiles, organizers, ai, openReports: async () => (await admin.listReports({ limit: 100, status: 'open' })).items.length,
+          exports: assets && {
+            put: async (key, csv) => {
+              const r = await fetch(presignS3Url({ method: 'PUT', bucket: assets.bucket, key, region: assets.region, creds: envCredentials(), expiresInSeconds: 60, headers: { 'content-type': 'text/csv' } }), { method: 'PUT', headers: { 'content-type': 'text/csv' }, body: csv });
+              if (!r.ok) throw new Error(`report upload failed (${r.status})`);
+            },
+            save: async (x) => { await ddb.send(new PutCommand({ TableName: table, Item: { PK: `EXPORT#${x.id}`, SK: 'META', ...x } })); },
+            get: async (id) => ((await ddb.send(new GetCommand({ TableName: table, Key: { PK: `EXPORT#${id}`, SK: 'META' } }))).Item as ExportItem | undefined) ?? null,
+            downloadUrl: (key) => presignS3Url({ method: 'GET', bucket: assets.bucket, key, region: assets.region, creds: envCredentials(), expiresInSeconds: 3600 }),
+          },
+        })),
       ...organizerHandlers,
       // the event also records its organizer, so discovery can filter by it and the event page can link to the profile
       'events.create': async (ctx) => {

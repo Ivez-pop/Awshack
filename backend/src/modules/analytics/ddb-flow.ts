@@ -5,6 +5,9 @@ import type { Principal } from '../../shared/types';
 import type { EventItem, GateFlowStore, ScanRecord, TicketItem } from '../../shared/aws/store';
 import type { RegItem, RegistrationStore } from '../../shared/aws/registrations';
 import type { ProfileStore } from '../../shared/aws/profiles';
+import type { OrganizerStore } from '../../shared/aws/organizer-store';
+import type { AiStore } from '../../shared/aws/ai-store';
+import { randomUUID } from 'node:crypto';
 import { toCsv } from './csv';
 import type * as s from './schemas';
 
@@ -16,6 +19,8 @@ import type * as s from './schemas';
 export const DDB_ANALYTICS_OPERATION_IDS = [
   'analytics.studentDashboard', 'analytics.studentHistory', 'analytics.organizerDashboard', 'analytics.facultyDashboard', 'analytics.adminDashboard',
   'analytics.eventMetric', 'analytics.gateReport', 'analytics.participantReport', 'analytics.attendanceCsv', 'analytics.scanConflicts',
+  'analytics.volunteerDashboard', 'analytics.organizerFollowers', 'analytics.assistantStats', 'analytics.unansweredQuestions',
+  'analytics.createExport', 'analytics.getExport',
 ] as const;
 
 export interface DdbAnalyticsDeps {
@@ -25,9 +30,19 @@ export interface DdbAnalyticsDeps {
   openReports?: () => Promise<number>;
   /** Enrolment numbers for self-registered participants. */
   profiles?: Pick<ProfileStore, 'get'>;
+  organizers?: Pick<OrganizerStore, 'getOrganizer' | 'listFollowers' | 'followerEvents' | 'listIndexedEvents'>;
+  ai?: Pick<AiStore, 'listUnanswered' | 'listFaqs' | 'listKnowledge'>;
+  /** Report files: write the CSV, store the export record, and sign a download link. Absent = exports answer 422. */
+  exports?: {
+    put(key: string, csv: string): Promise<void>;
+    save(x: ExportItem): Promise<void>;
+    get(id: string): Promise<ExportItem | null>;
+    downloadUrl(key: string): string;
+  };
   now?: () => Date;
 }
 
+export interface ExportItem { id: string; requestedBy: string; type: string; eventId: string | null; status: 'ready' | 'failed'; key: string | null; createdAt: string; error?: string }
 type Attendance = (typeof s.ATTENDANCE_STATUSES)[number];
 type Metric = (typeof s.ANALYTICS_METRICS)[number];
 type Range = { from?: string; to?: string; timezone: string; granularity: 'hour' | 'day' };
@@ -278,7 +293,110 @@ export function createDdbAnalyticsHandlers(d: DdbAnalyticsDeps): HandlerMap {
     return page(items, q);
   };
 
+  /** Gates the caller volunteers at, across events (VOL# items; no per-user index, so every event is read). */
+  const volunteerDashboard: Handler = async ({ principal }) => {
+    const u = user(principal);
+    const events = await store.listEvents();
+    const mine = (await Promise.all(events.map(async (e) => ({ e, gates: (await store.listVolunteers(e.eventId)).filter((v) => v.userId === u.userId).map((v) => v.gateId) }))))
+      .filter((x) => x.gates.length);
+    const rows = await Promise.all(mine.map(async ({ e, gates }) => {
+      const [all, conflicts] = await Promise.all([store.listGates(e.eventId), store.listConflicts(e.eventId)]);
+      return all.filter((g) => gates.includes(g.gateId)).map((g) => ({
+        event: e.title, gate: g.name, status: g.status, inside: g.inside, entries: g.entries, capacity: g.capacity,
+        openConflicts: conflicts.filter((c) => c.status === 'open').length,
+      }));
+    }));
+    const gates = rows.flat();
+    return { role: 'volunteer', widgets: [
+      widget('summary', 'Your gates', 'stat', { gates: gates.length, inside: gates.reduce((n, g) => n + g.inside, 0), entries: gates.reduce((n, g) => n + g.entries, 0) }),
+      widget('gates', 'Live gate status', 'table', gates),
+    ] };
+  };
+
+  const organizerFollowers: Handler = async ({ principal, params, query }) => {
+    const u = user(principal);
+    const o = d.organizers ? await d.organizers.getOrganizer(params.organizerId!) : null;
+    if (!o || !(o.ownerSub === u.userId || u.roles.includes('admin'))) throw new AppError('NOT_FOUND', 'Organizer not found.');
+    const r = query as Range;
+    const since = r.from ? new Date(r.from).toISOString() : new Date(Date.parse(nowIso()) - 30 * 86_400_000).toISOString();
+    const [followers, moves, indexed] = await Promise.all([d.organizers!.listFollowers(o.id), d.organizers!.followerEvents(o.id, since), d.organizers!.listIndexedEvents(o.id)]);
+    const series = count(followers.map((f) => f.followedAt), { ...r, from: since });
+    let running = followers.filter((f) => f.followedAt < since).length;
+    const start = running;
+    const events = (await Promise.all(indexed.map((x) => store.getEvent(x.eventId)))).filter((e): e is EventItem => !!e);
+    const perf = await Promise.all(events.map(summary));
+    return {
+      organizerId: o.id, totalFollowers: o.followerCount,
+      growth: { followersAtStart: start, newFollowers: moves.gained, followersAtEnd: o.followerCount },
+      series: series.map((p) => ({ bucket: p.bucket, newFollowers: p.value, cumulative: (running += p.value) })),
+      profileEngagement: [],
+      registrations: { total: perf.reduce((n, p) => n + p.confirmed + p.waitlisted, 0), confirmed: perf.reduce((n, p) => n + p.confirmed, 0) },
+      eventPerformance: perf,
+      notes: [`${moves.lost} unfollows since ${since.slice(0, 10)}.`, 'Profile views are not recorded in this deployment.'],
+    };
+  };
+
+  /** Assistant outcomes per event the caller manages: unanswered questions, FAQs and knowledge versions. */
+  const assistantStats: Handler = async ({ principal, query }) => {
+    const u = user(principal);
+    const q = query as { eventId?: string };
+    const events = (await store.listEvents()).filter((e) => isOwner(e, u) && (!q.eventId || e.eventId === q.eventId));
+    const per = d.ai ? await Promise.all(events.map(async (e) => {
+      const [un, faqs, k] = await Promise.all([d.ai!.listUnanswered(e.eventId), d.ai!.listFaqs(e.eventId), d.ai!.listKnowledge(e.eventId)]);
+      return { eventId: e.eventId, title: e.title, unansweredOpen: un.filter((x) => x.status === 'open').length, answeredByOrganiser: un.filter((x) => x.status === 'answered').length, approvedFaqs: faqs.filter((f) => f.status === 'approved').length, knowledgeVersions: k.length };
+    })) : [];
+    return { events: per, totals: { unansweredOpen: per.reduce((n, p) => n + p.unansweredOpen, 0), approvedFaqs: per.reduce((n, p) => n + p.approvedFaqs, 0) } };
+  };
+
+  const unansweredQuestions: Handler = async ({ principal, query }) => {
+    const u = user(principal);
+    const q = query as z.infer<typeof s.UnansweredQuery>;
+    const events = (await store.listEvents()).filter((e) => isOwner(e, u) && (!q.eventId || e.eventId === q.eventId));
+    const rows = d.ai ? (await Promise.all(events.map(async (e) => (await d.ai!.listUnanswered(e.eventId)).map((x) => ({ id: x.id, eventId: e.eventId, eventTitle: e.title, question: x.question, status: x.status, askedAt: x.askedAt, forwardedAt: x.askedAt })))))
+      .flat().filter((x) => !q.status || x.status === q.status).sort((a, b) => b.askedAt.localeCompare(a.askedAt)) : [];
+    return page(rows, q);
+  };
+
+  /** Reports are small at campus scale, so the file is built at once; the record is still kept so the link can be fetched again. */
+  const createExport: Handler = async ({ principal, body }) => {
+    const u = user(principal);
+    if (!d.exports) throw new AppError('UNPROCESSABLE', 'Report files are not configured on this deployment (POSTER_BUCKET).');
+    const b = body as z.infer<typeof s.CreateExportBody>;
+    let csv: string;
+    if (b.type === 'attendance' || b.type === 'registrations') {
+      if (!b.eventId) throw new AppError('VALIDATION_FAILED', 'eventId is required for this report.');
+      const { e, facultyOnly } = await readable(principal, b.eventId);
+      if (facultyOnly && b.type !== 'attendance') throw new AppError('NOT_FOUND', 'Event not found.');
+      const rows = await participants(e);
+      csv = b.type === 'attendance'
+        ? toCsv(['registration_id', 'name', 'enrollment_no', 'ticket_type', 'registration_status', 'ticket_status', 'attendance_status', 'first_entry_at', 'entry_method'],
+          rows.map((p) => [p.registrationId, p.displayName, p.enrollmentNo, p.ticketType, p.registrationStatus, p.ticketStatus, p.attendanceStatus, p.firstEntryAt, p.entryMethod]))
+        : toCsv(['registration_id', 'name', 'ticket_type', 'registration_status', 'ticket_status'], rows.map((p) => [p.registrationId, p.displayName, p.ticketType, p.registrationStatus, p.ticketStatus]));
+    } else if (b.type === 'scan_conflicts') {
+      const items = (await scanConflicts({ principal, query: { limit: 10_000, eventId: b.eventId } } as never) as { items: { id: string; eventTitle: string; kind: string; status: string; ticketId: string | null; detectedAt: string }[] }).items;
+      csv = toCsv(['conflict_id', 'event', 'kind', 'status', 'ticket_id', 'detected_at'], items.map((c) => [c.id, c.eventTitle, c.kind, c.status, c.ticketId, c.detectedAt]));
+    } else {
+      throw new AppError('UNPROCESSABLE', `${b.type} reports are not available in this deployment (that activity is not recorded).`);
+    }
+    const id = randomUUID();
+    const key = `uploads/exports/${id}.csv`;
+    const x: ExportItem = { id, requestedBy: u.userId, type: b.type, eventId: b.eventId ?? null, status: 'ready', key, createdAt: nowIso() };
+    try { await d.exports.put(key, csv); } catch (e) { Object.assign(x, { status: 'failed', key: null, error: (e as Error).message }); }
+    await d.exports.save(x);
+    return { id, type: x.type, status: x.status, downloadUrl: x.key ? d.exports.downloadUrl(x.key) : null, createdAt: x.createdAt };
+  };
+
+  const getExport: Handler = async ({ principal, params }) => {
+    const u = user(principal);
+    const x = d.exports ? await d.exports.get(params.exportId!) : null;
+    if (!x || x.requestedBy !== u.userId) throw new AppError('NOT_FOUND', 'Export not found.');
+    return { id: x.id, type: x.type, status: x.status, downloadUrl: x.key ? d.exports!.downloadUrl(x.key) : null, createdAt: x.createdAt };
+  };
+
   return {
+    'analytics.volunteerDashboard': volunteerDashboard, 'analytics.organizerFollowers': organizerFollowers,
+    'analytics.assistantStats': assistantStats, 'analytics.unansweredQuestions': unansweredQuestions,
+    'analytics.createExport': createExport, 'analytics.getExport': getExport,
     'analytics.studentDashboard': studentDashboard,
     'analytics.studentHistory': async ({ principal, query }) => {
       const q = query as z.infer<typeof s.StudentHistoryQuery>;

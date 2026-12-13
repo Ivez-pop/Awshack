@@ -13,15 +13,19 @@ export interface AdminDeps {
   store: GateFlowStore;
   users: Pick<UserDirectory, 'lookup'>;
   notify?: NotifyHook;
+  /** Sign-ins and error rate from CloudWatch; absent (local runs) = reported as 0. */
+  activity?: { read(from: Date, to: Date): Promise<{ signIns: number; errorRate: number }> };
+  /** Registrations and scans in a window, from the event data. */
+  counts?: (fromIso: string) => Promise<{ registrations: number; scans: number }>;
   now?: () => Date;
 }
 
-/** Operations added by the administration flow. `administration.activity` is not implemented (no cross-event counters exist), so it stays 501. */
+/** Operations added by the administration flow. */
 export const ADMIN_OPERATION_IDS = [
   'administration.listEventApprovals',
   'administration.decideEventApproval', 'administration.moderateEvent', 'administration.suspendUser', 'administration.liftSuspension',
   'administration.fileReport', 'administration.listReports', 'administration.resolveReport', 'administration.listAuditLogs',
-  'events.submitForApproval',
+  'events.submitForApproval', 'administration.activity',
 ] as const;
 // Organizer verification (request, queue, decision) lives in the organizer module, which models organizer profiles.
 
@@ -65,6 +69,17 @@ export function createAdminHandlers(d: AdminDeps): HandlerMap {
       outcome(await admin.moderateEvent(params.eventId!, { ...b, by: a.userId, at: now() }), 'Event', 'Only a published event can be moderated.');
       if (b.action === 'cancel') await safeNotify(d.notify, { kind: 'event_cancelled', event: (await store.getEvent(params.eventId!))!, reason: b.reason });
       return { ok: true };
+    },
+    'administration.activity': async ({ principal }) => {
+      adminOnly(principal);
+      const WINDOW = 60;
+      const to = new Date(now()), from = new Date(to.getTime() - WINDOW * 60_000);
+      const [m, c, reports] = await Promise.all([
+        d.activity?.read(from, to).catch((e: Error) => { console.error(JSON.stringify({ msg: 'activity metrics unavailable', errorMessage: e.message })); return null; }) ?? null,
+        d.counts?.(from.toISOString()) ?? { registrations: 0, scans: 0 },
+        admin.listReports({ limit: 100, status: 'open' }),
+      ]);
+      return { windowMinutes: WINDOW, signIns: m?.signIns ?? 0, registrations: c.registrations, scans: c.scans, openReports: reports.items.length, errorRate: m?.errorRate ?? 0 };
     },
     'administration.suspendUser': async ({ principal, params, body }) => {
       const a = adminOnly(principal);

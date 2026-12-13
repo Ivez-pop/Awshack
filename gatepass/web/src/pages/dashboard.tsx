@@ -40,7 +40,7 @@ export function WidgetView({ w }: { w: Widget }) {
 
 export function DashboardPage() {
   const { session } = useAuth();
-  const mine = (['student', 'organizer', 'faculty', 'admin'] as const).filter((r) => session!.roles.includes(r));
+  const mine = (['student', 'organizer', 'volunteer', 'faculty', 'admin'] as const).filter((r) => session!.roles.includes(r));
   const [role, setRole] = useState<DashboardRole>(mine.includes('organizer') ? 'organizer' : mine[0] ?? 'student');
   const load = useCallback((s: AbortSignal) => analytics.dashboard(role, s), [role]);
   const { state, reload } = useAsync(load);

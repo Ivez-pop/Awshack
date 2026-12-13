@@ -6,6 +6,7 @@ import { adminApi } from '../api/admin';
 import { eventsApi } from '../api/events';
 import { usersApi } from '../api/users';
 import { useAsync } from '../api/use-async';
+import { WidgetView } from './dashboard';
 
 const admin = adminApi(api);
 const events = eventsApi(api);
@@ -29,6 +30,7 @@ export function AdminPage() {
   return (
     <div>
       <h1>Admin</h1>
+      <Activity />
       <EventApprovals />
       <Verifications />
       <Moderation />
@@ -37,6 +39,18 @@ export function AdminPage() {
       <Suspensions />
       <AuditLog />
     </div>
+  );
+}
+
+function Activity() {
+  const load = useCallback((s: AbortSignal) => admin.activity(s), []);
+  const { state, reload } = useAsync(load);
+  return (
+    <Card title="Last hour">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load activity" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && (() => { const { windowMinutes: _w, errorRate, ...rest } = state.data; return <WidgetView w={{ id: 'activity', title: '', kind: 'stat', data: { ...rest, errorRatePct: Math.round(errorRate * 1000) / 10 } }} />; })()}
+    </Card>
   );
 }
 

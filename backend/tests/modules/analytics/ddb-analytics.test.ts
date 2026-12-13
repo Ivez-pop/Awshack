@@ -11,12 +11,17 @@ describe('analytics on the DynamoDB table (memory store)', () => {
   let f: Flow;
   let h: ReturnType<typeof createDdbAnalyticsHandlers>;
   let eventId: string, gateIds: string[];
+  const files = new Map<string, string>();
+  const saved = new Map<string, any>();
   const as = (userId: string, roles: string[]) => ({ kind: 'user' as const, userId, roles });
   const call = (op: string, principal: unknown, params: Record<string, string> = {}, query: Record<string, unknown> = {}) => h[op]!({ principal, params, query, body: undefined } as never);
 
   beforeAll(async () => {
     f = await backends[0]!.start();
-    h = createDdbAnalyticsHandlers({ store: f.store, registrations: { listForEvent: async () => [], listMine: async () => [], getTicket: async () => null }, now: () => f.clock.now });
+    h = createDdbAnalyticsHandlers({
+      store: f.store, registrations: { listForEvent: async () => [], listMine: async () => [], getTicket: async () => null }, now: () => f.clock.now,
+      exports: { put: async (k, csv) => { files.set(k, csv); }, save: async (x) => { saved.set(x.id, x); }, get: async (id) => saved.get(id) ?? null, downloadUrl: (k) => `https://files.test/${k}` },
+    });
     ({ eventId, gateIds } = await f.seed(['ana@example.edu', 'ben@example.edu', 'cy@example.edu']));
     const dev = await f.device(gateIds[0]!);
     for (const who of ['ana@example.edu', 'ben@example.edu']) await f.call('POST', '/v1/scans', dev, f.scan(f.tok(who)));
@@ -55,6 +60,23 @@ describe('analytics on the DynamoDB table (memory store)', () => {
     expect(org.widgets[0]!.data).toMatchObject({ confirmed: 3, attended: 2 });
     await expect(call('analytics.adminDashboard', as(ORG, ['organizer']), {}, range)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect((await call('analytics.adminDashboard', as('a', ['admin']), {}, range) as { widgets: unknown[] }).widgets.length).toBeGreaterThan(0);
+  });
+
+  it('volunteer dashboard shows only the gates the volunteer is assigned to', async () => {
+    const VOL = '66666666-6666-4666-8666-666666666666';
+    await f.call('PUT', `/v1/gates/${gateIds[0]}/volunteers/${VOL}`, f.alice);
+    const dash = await call('analytics.volunteerDashboard', as(VOL, ['volunteer'])) as { widgets: { id: string; data: any }[] };
+    expect(dash.widgets[0]!.data).toMatchObject({ gates: 1, entries: 2 });
+    expect(dash.widgets[1]!.data).toHaveLength(1);
+  });
+
+  it('exports an attendance CSV the requester can fetch again; others cannot', async () => {
+    const made = await h['analytics.createExport']!({ principal: as(ORG, ['organizer']), params: {}, query: {}, body: { type: 'attendance', eventId } } as never) as { id: string; status: string; downloadUrl: string };
+    expect(made).toMatchObject({ status: 'ready' });
+    expect([...files.values()][0]).toContain(',cy,');
+    expect(await call('analytics.getExport', as(ORG, ['organizer']), { exportId: made.id })).toMatchObject({ id: made.id, downloadUrl: made.downloadUrl });
+    await expect(call('analytics.getExport', as(FACULTY, ['faculty']), { exportId: made.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(h['analytics.createExport']!({ principal: as(ORG, ['organizer']), params: {}, query: {}, body: { type: 'engagement' } } as never)).rejects.toMatchObject({ code: 'UNPROCESSABLE' });
   });
 
   it('cuts day buckets in the requested time zone', () => {

@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { AuditLogEntry, DecisionBody, FileReportBody, ModerateEventBody, PendingItem, ReportSchema, ResolveReportBody, SuspendUserBody } from '@contracts/modules/administration/schemas';
+import { ActivitySummary, AuditLogEntry, DecisionBody, FileReportBody, ModerateEventBody, PendingItem, ReportSchema, ResolveReportBody, SuspendUserBody } from '@contracts/modules/administration/schemas';
 import { OkMessage } from '@contracts/shared/validation';
 import type { ApiClient } from './client';
 
 /** Admin console calls, plus filing a report (any signed-in user). */
 export const adminApi = (api: ApiClient) => ({
+  activity: (signal?: AbortSignal) => api.request('GET', '/v1/admin/activity', { schema: ActivitySummary, signal }),
   eventApprovals: (signal?: AbortSignal) => api.request('GET', '/v1/admin/event-approvals', { query: { limit: 100 }, schema: z.array(PendingItem), signal }),
   decideEvent: (eventId: string, body: z.input<typeof DecisionBody>) => api.request('POST', `/v1/admin/event-approvals/${eventId}/decision`, { body, schema: OkMessage }),
   verifications: (signal?: AbortSignal) => api.request('GET', '/v1/admin/organizer-verifications', { query: { limit: 100 }, schema: z.array(PendingItem), signal }),

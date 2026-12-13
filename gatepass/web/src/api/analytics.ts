@@ -1,7 +1,7 @@
 import { DashboardSchema, GateReport } from '@contracts/modules/analytics/schemas';
 import type { ApiClient } from './client';
 
-export type DashboardRole = 'student' | 'organizer' | 'faculty' | 'admin';
+export type DashboardRole = 'student' | 'organizer' | 'volunteer' | 'faculty' | 'admin';
 
 /** Role dashboards and per-event reports (Module 9). */
 export const analyticsApi = (api: ApiClient) => ({
