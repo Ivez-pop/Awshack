@@ -79,3 +79,13 @@ img { max-width: 100%; height: auto; border-radius: var(--radius-3); }
 .cep-poster { width: 100%; max-height: 420px; object-fit: cover; border-radius: var(--radius-1); }
 .cep-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 a.cep-btn { text-decoration: none; }
+.cep-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.cep-stats > div { background: var(--color-2); border-radius: var(--radius-3); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.cep-stats strong { font: 800 28px/1 var(--font-1); letter-spacing: -0.02em; }
+.cep-stats span { font-size: 13px; color: var(--color-6); }
+.cep-scroll { overflow-x: auto; }
+.cep-bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.cep-bars li { display: grid; grid-template-columns: 110px 1fr 48px; align-items: center; gap: 10px; font-size: 14px; }
+.cep-bars i { display: block; height: 12px; min-width: 2px; border-radius: var(--radius-2); background: var(--color-3); }
+.cep-bars b { text-align: right; }
+[role='tab'][aria-selected='true'] { background: var(--color-3); border-color: var(--color-3); color: var(--color-2); }

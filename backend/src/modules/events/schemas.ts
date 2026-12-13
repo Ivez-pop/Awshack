@@ -43,6 +43,8 @@ export const EventSchema = z.object({
 export const EventDetailSchema = EventSchema.extend({
   venueAddress: z.string().nullable(),
   eligibility: EligibilitySchema.nullable(),
+  /** Present for the event's managers only. */
+  facultyIds: z.array(UserIdSchema).optional(),
   schedule: z.array(z.object({ title: z.string(), startsAt: IsoDateTime, endsAt: IsoDateTime, venue: z.string().optional() })),
   ticketTypes: z.array(z.object({ id: IdSchema, name: z.string(), capacity: z.number().int(), priceMinor: z.number().int(), eligibility: EligibilitySchema.nullable() })),
 });
@@ -71,6 +73,8 @@ export const UpdateEventBody = z.object({
   registrationOpensAt: IsoDateTime,
   registrationClosesAt: IsoDateTime,
   eligibility: EligibilitySchema,
+  /** Faculty who may read this event's attendance reports (Cognito subs). */
+  facultyIds: z.array(UserIdSchema).max(20),
   expectedVersion: z.number().int(), // optimistic concurrency
 }).partial().required({ expectedVersion: true });
 

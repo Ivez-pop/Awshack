@@ -36,13 +36,15 @@ export interface EventItem {
   /** S3 object keys in POSTER_BUCKET. */
   posterKey?: string | null; bannerKey?: string | null;
   cancelReason?: string;
+  /** Faculty (Cognito subs) who may read this event's attendance reports. */
+  facultyIds?: string[];
 }
 export interface EventEligibility { departments?: string[]; yearsOfStudy?: number[]; notes?: string }
 export interface ScheduleEntry { title: string; startsAt: string; endsAt: string; venue?: string }
 export interface TicketTypeEntry { id: string; name: string; capacity: number; priceMinor: number; eligibility?: EventEligibility }
 /** Fields an organiser may edit with `updateEvent`. */
 export type EventPatch = Partial<Pick<EventItem, 'title' | 'description' | 'category' | 'venueName' | 'venueAddress' | 'capacity' | 'registrationOpensAt'
-  | 'registrationClosesAt' | 'eligibility' | 'schedule' | 'ticketTypes' | 'startsAt' | 'endsAt' | 'posterKey' | 'bannerKey'>>;
+  | 'registrationClosesAt' | 'eligibility' | 'schedule' | 'ticketTypes' | 'startsAt' | 'endsAt' | 'posterKey' | 'bannerKey' | 'facultyIds'>>;
 /** Statuses in which an event can no longer change. */
 export const FINAL_EVENT_STATUSES = ['cancelled', 'completed'];
 /** `ticketTypeIds` absent or empty = the gate admits every ticket type. */

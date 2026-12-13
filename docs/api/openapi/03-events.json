@@ -1027,6 +1027,14 @@
                             }
                           ]
                         },
+                        "facultyIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          }
+                        },
                         "schedule": {
                           "type": "array",
                           "items": {
@@ -1273,6 +1281,15 @@
                         "type": "string",
                         "maxLength": 500
                       }
+                    }
+                  },
+                  "facultyIds": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
                     }
                   },
                   "expectedVersion": {

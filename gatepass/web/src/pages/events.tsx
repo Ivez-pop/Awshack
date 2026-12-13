@@ -9,6 +9,7 @@ import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
 import { eventsApi } from '../api/events';
 import { registrationApi } from '../api/registrations';
+import { analyticsApi } from '../api/analytics';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
@@ -16,6 +17,7 @@ import { useForm } from '../forms';
 const flow = gateFlowApi(api);
 const events = eventsApi(api);
 const registrations = registrationApi(api);
+const analytics = analyticsApi(api);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 /** Empty form inputs mean "not set", so the shared API schema sees undefined rather than "". */
 const blank = (v: unknown) => (v === '' || v == null ? undefined : v);
@@ -68,6 +70,7 @@ export function EventWorkspacePage() {
       <TicketTypes event={event} onChange={reload} />
       <Poster event={event} onChange={reload} />
       <Registrations event={event} />
+      <Reports eventId={event.id} />
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
       <Certificates eventId={eventId} />
@@ -132,10 +135,11 @@ function Details({ event, onChange }: CardProps) {
   const schema = z.preprocess((v) => {
     const o = v as Record<string, unknown>;
     return { ...o, venueName: blank(o.venueName), venueAddress: blank(o.venueAddress), capacity: num(o.capacity),
-      registrationOpensAt: isoOrUndef(o.registrationOpensAt), registrationClosesAt: isoOrUndef(o.registrationClosesAt), expectedVersion: event.version };
+      registrationOpensAt: isoOrUndef(o.registrationOpensAt), registrationClosesAt: isoOrUndef(o.registrationClosesAt), expectedVersion: event.version,
+      facultyIds: String(o.facultyIds ?? '').split(/[\s,]+/).filter(Boolean) };
   }, z.object({ title: CreateEventBody.shape.title, description: z.string().trim().max(10_000), category: CreateEventBody.shape.category,
     venueName: z.string().trim().max(200).optional(), venueAddress: z.string().trim().max(500).optional(), capacity: z.number().int().min(1).optional(),
-    registrationOpensAt: z.string().optional(), registrationClosesAt: z.string().optional(), expectedVersion: z.number().int() }));
+    registrationOpensAt: z.string().optional(), registrationClosesAt: z.string().optional(), expectedVersion: z.number().int(), facultyIds: z.array(z.string().min(1)).max(20) }));
   const { errors, submitError, pending, submit } = useForm(schema, async (body) => { await events.update(event.id, body); setSaved(true); onChange(); });
   const locked = event.status === 'cancelled' || event.status === 'completed';
   return (
@@ -150,6 +154,7 @@ function Details({ event, onChange }: CardProps) {
           <Field label="Capacity" name="capacity" type="number" min={1} defaultValue={event.capacity ?? ''} error={errors.capacity} />
           <Field label="Registration opens" name="registrationOpensAt" type="datetime-local" defaultValue={localInput(event.registrationOpensAt)} error={errors.registrationOpensAt} />
           <Field label="Registration closes" name="registrationClosesAt" type="datetime-local" defaultValue={localInput(event.registrationClosesAt)} error={errors.registrationClosesAt} />
+          <Field label="Faculty with access to attendance reports (user ids, comma separated)" name="facultyIds" defaultValue={event.facultyIds?.join(', ') ?? ''} error={errors.facultyIds} />
           {submitError && <ErrorState title="Could not save" message={submitError} />}
           {saved && <p role="status">Saved.</p>}
           <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save details'}</Button>
@@ -274,6 +279,35 @@ function Registrations({ event }: { event: EventDetail }) {
         );
       })()}
       <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
+    </Card>
+  );
+}
+
+/** Gate-wise entries, scan outcomes and offline sync, plus attendance CSV exports (all participants or no-shows only). */
+function Reports({ eventId }: { eventId: string }) {
+  const load = useCallback((s: AbortSignal) => analytics.gateReport(eventId, s), [eventId]);
+  const { state, reload } = useAsync(load);
+  const [error, setError] = useState<string | null>(null);
+  async function download(status?: string) {
+    setError(null);
+    try { downloadText(`attendance-${status ?? 'all'}-${eventId}.csv`, await analytics.attendanceCsv(eventId, status)); } catch (e) { setError(message(e)); }
+  }
+  return (
+    <Card title="Attendance reports">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load the gate report" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && (
+        <div className="cep-scroll"><table>
+          <thead><tr><th>Gate</th><th>Entries</th><th>Exits</th><th>Rejected</th><th>Duplicates</th><th>Offline scans</th><th>Max sync lag</th></tr></thead>
+          <tbody>{state.data.gates.map((g) => <tr key={g.gateId}><td>{g.name}</td><td>{g.entries}</td><td>{g.exits}</td><td>{g.rejectedScans}</td><td>{g.duplicateScans}</td><td>{g.offline.scans}</td><td>{g.offline.maxSyncLagSeconds === null ? '–' : `${g.offline.maxSyncLagSeconds}s`}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      <div className="cep-row" style={{ marginTop: '1rem' }}>
+        <Button type="button" variant="ghost" onClick={() => void download()}>Attendance CSV</Button>
+        <Button type="button" variant="ghost" onClick={() => void download('no_show')}>No-shows CSV</Button>
+        <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
+      </div>
+      {error && <ErrorState title="Could not download" message={error} />}
     </Card>
   );
 }

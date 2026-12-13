@@ -6,6 +6,7 @@ import { EventPage, MyCertificatesPage, MyTicketsPage, VerifyCertificatePage } f
 import { EventCreatePage, EventWorkspacePage } from './pages/events';
 import { DiscoverPage, MyEventsPage } from './pages/discover';
 import { AdminPage } from './pages/admin';
+import { DashboardPage } from './pages/dashboard';
 
 export interface AppRoute {
   path: string;
@@ -27,6 +28,7 @@ export const appRoutes: readonly AppRoute[] = [
   { path: '/verify', element: <VerifyPage />, access: 'public', shell: 'auth' },
   { path: '/forgot-password', element: <ForgotPasswordPage />, access: 'public', shell: 'auth' },
   { path: '/events', element: <DiscoverPage />, access: 'public', nav: 'Events' },
+  { path: '/dashboard', element: <DashboardPage />, access: 'any', nav: 'Dashboard' },
   { path: '/profile', element: <ProfilePage />, access: 'any', nav: 'Profile' },
   { path: '/events/:eventId', element: <EventPage />, access: 'public' },
   { path: '/certificates/:code', element: <VerifyCertificatePage />, access: 'public' },

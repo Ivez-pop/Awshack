@@ -141,7 +141,7 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
       const e = await store.getEvent(params.eventId!);
       const manager = principal?.kind === 'user' && (principal.userId === e?.ownerSub || principal.roles.includes('admin'));
       if (!e || (e.status !== 'published' && !manager)) throw new AppError('NOT_FOUND', 'Event not found.');
-      return { ...eventView(e, d.assetUrl), ...eventDetails(e) };
+      return { ...eventView(e, d.assetUrl), ...eventDetails(e), ...(manager ? { facultyIds: e.facultyIds ?? [] } : {}) };
     },
     // approved -> published; drafts go through events.submitForApproval and an admin decision first
     'events.publish': async ({ params }) => {
