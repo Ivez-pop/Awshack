@@ -1,11 +1,70 @@
-:root { --cep-fg:#1b1f24; --cep-bg:#fff; --cep-muted:#5b6570; --cep-accent:#1f5eff; --cep-border:#d6dbe1; --cep-danger:#b42318; }
-body { margin:0; font-family: system-ui, sans-serif; color:var(--cep-fg); background:var(--cep-bg); }
-.cep-btn { padding:.5rem .9rem; border-radius:6px; border:1px solid var(--cep-accent); cursor:pointer; font:inherit; }
-.cep-btn-primary { background:var(--cep-accent); color:#fff; }
-.cep-btn-ghost { background:transparent; color:var(--cep-accent); }
-.cep-card { border:1px solid var(--cep-border); border-radius:8px; padding:1rem; margin:1rem 0; }
-.cep-field { display:flex; flex-direction:column; gap:.25rem; margin-bottom:.75rem; }
-.cep-field input { padding:.5rem; border:1px solid var(--cep-border); border-radius:6px; font:inherit; }
-.cep-error-text { color:var(--cep-danger); margin:0; font-size:.875rem; }
-.cep-state { padding:1rem; color:var(--cep-muted); }
-.cep-state-error { color:var(--cep-danger); }
+/* Eventra design language (frontend/src/styles/onda.css is the source of truth for these tokens). */
+@font-face { font-family: 'Gabarito'; font-style: normal; font-weight: 400 800; font-display: swap; src: url(./fonts/gabarito.woff2) format('woff2'); }
+@font-face { font-family: 'Onest'; font-style: normal; font-weight: 400 600; font-display: swap; src: url(./fonts/onest.woff2) format('woff2'); }
+
+:root {
+  --color-1: #0d0c11; --color-2: #ffffff; --color-3: #6c3cff; --color-4: #efeef4; --color-5: #aaa7b4; --color-6: #5d5a67; --color-7: #1f1d26;
+  --font-1: 'Gabarito', 'Arial Black', Arial, sans-serif;
+  --font-2: 'Onest', Arial, sans-serif;
+  --radius-1: 28px; --radius-2: 999px; --radius-3: 14px;
+  /* legacy names used by the apps */
+  --cep-fg: var(--color-1); --cep-bg: var(--color-2); --cep-muted: var(--color-6); --cep-accent: var(--color-3);
+  --cep-border: color-mix(in srgb, var(--color-5) 55%, transparent); --cep-danger: #b42318; --cep-success: #137333;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font-2); font-size: 16px; line-height: 1.5; color: var(--color-1); background: var(--color-2); overflow-x: clip; }
+h1, h2, h3 { font-family: var(--font-1); font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; margin: 1.5rem 0 .75rem; }
+h1 { font-size: clamp(32px, 5vw, 56px); }
+h2 { font-size: clamp(22px, 2.6vw, 30px); }
+h3 { font-size: 20px; }
+a { color: var(--color-3); text-underline-offset: 3px; }
+a:hover { color: var(--color-1); }
+code { font-size: .9em; background: var(--color-4); padding: .1em .4em; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--color-3); outline-offset: 2px; }
+
+button, .cep-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 1.5px solid var(--color-1); border-radius: var(--radius-2); background: transparent; color: var(--color-1); font: 600 15px/1 var(--font-2); letter-spacing: -0.01em; cursor: pointer; transition: background .25s, color .25s, border-color .25s; }
+button:hover, .cep-btn:hover { background: var(--color-1); color: var(--color-2); }
+button:disabled, .cep-btn:disabled { opacity: .45; cursor: not-allowed; background: transparent; color: var(--color-1); }
+button[type='submit'], .cep-btn-primary { background: var(--color-3); border-color: var(--color-3); color: var(--color-2); }
+button[type='submit']:hover:not(:disabled), .cep-btn-primary:hover:not(:disabled) { background: var(--color-1); border-color: var(--color-1); }
+button[type='submit']:disabled, .cep-btn-primary:disabled { background: var(--color-3); color: var(--color-2); }
+.cep-btn-ghost { border-color: var(--color-3); color: var(--color-3); }
+
+input, select, textarea { min-height: 44px; padding: 10px 14px; border: 1.5px solid var(--cep-border); border-radius: var(--radius-3); background: var(--color-2); color: var(--color-1); font: 16px var(--font-2); }
+input:focus, select:focus, textarea:focus { border-color: var(--color-3); outline: none; }
+input[type='checkbox'], input[type='radio'] { min-height: 0; accent-color: var(--color-3); }
+label { font-weight: 500; }
+form { display: flex; flex-direction: column; gap: .75rem; align-items: flex-start; }
+form > * { max-width: 100%; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--cep-border); }
+th { font-weight: 600; color: var(--color-6); }
+details { background: var(--color-4); border-radius: var(--radius-3); padding: 12px 16px; }
+summary { cursor: pointer; font-weight: 600; }
+img { max-width: 100%; height: auto; border-radius: var(--radius-3); }
+
+.cep-card { background: var(--color-4); border-radius: var(--radius-1); padding: clamp(20px, 3vw, 32px); margin: 1rem 0; }
+.cep-card > h2:first-child { margin-top: 0; }
+.cep-field { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .75rem; width: 100%; }
+.cep-error-text { color: var(--cep-danger); margin: 0; font-size: .875rem; }
+.cep-state { padding: 1rem 0; color: var(--color-6); }
+.cep-state-error { color: var(--cep-danger); }
+
+/* layout shells */
+.cep-header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px clamp(16px, 3.4vw, 48px); background: var(--color-1); color: var(--color-2); }
+.cep-brand { font: 800 22px/1 var(--font-1); letter-spacing: -0.03em; color: var(--color-2); text-decoration: none; }
+.cep-brand::after { content: '.'; color: var(--color-3); }
+.cep-nav { display: flex; flex: 1; flex-wrap: wrap; gap: 6px 20px; }
+.cep-header a { color: var(--color-2); text-decoration: none; font-size: 15px; font-weight: 500; }
+.cep-header a:hover, .cep-header a[aria-current='page'] { color: var(--color-5); }
+.cep-header button { border-color: var(--color-2); color: var(--color-2); min-height: 40px; }
+.cep-header button:hover { background: var(--color-2); color: var(--color-1); }
+.cep-main { max-width: 1040px; margin: 0 auto; padding: 16px clamp(16px, 3.4vw, 48px) 64px; }
+.cep-main-narrow { max-width: 520px; }
+.cep-auth { max-width: 460px; margin: clamp(32px, 8vh, 96px) auto; padding: 0 16px; }
+.cep-auth > .cep-brand { color: var(--color-1); }
+.cep-result { padding: 1rem; margin: .5rem 0; border-radius: var(--radius-3); color: var(--color-2); text-align: center; font: 800 1.5rem var(--font-1); }
+.cep-result-accepted { background: var(--cep-success); }
+.cep-result-rejected { background: var(--cep-danger); }

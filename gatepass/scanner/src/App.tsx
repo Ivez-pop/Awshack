@@ -135,7 +135,7 @@ function Gate({ device, ctx, onReset }: { device: Device; ctx: NonNullable<Retur
         <ErrorState title="Camera unavailable" message={camError === 'insecure_context' ? 'The camera needs HTTPS.' : camError === 'denied' ? 'Camera permission was denied.' : 'No camera found.'} />
       )}
       {last && (
-        <div role="alert" style={{ padding: '1rem', margin: '.5rem 0', borderRadius: 8, color: '#fff', textAlign: 'center', fontSize: '1.5rem', background: last.result === 'accepted' ? '#137333' : '#b42318' }}>
+        <div role="alert" className={`cep-result cep-result-${last.result === 'accepted' ? 'accepted' : 'rejected'}`}>
           {LABEL[last.result] ?? last.result}
           <div style={{ fontSize: '.8rem' }}>{last.source === 'local' ? 'decided on this device (offline), server will re-check' : 'confirmed by server'}</div>
         </div>
@@ -164,7 +164,7 @@ export function App() {
   useEffect(() => { if (ctx) setDevice(ctx.device); }, [ctx]);
   if (!ctx || device === undefined) return <LoadingState />;
   return (
-    <main style={{ maxWidth: 480, margin: '0 auto', padding: '1rem' }}>
+    <main className="cep-main cep-main-narrow">
       {device
         ? <Gate device={device} ctx={ctx} onReset={() => { void ctx.meta.clear('device').then(() => setDevice(null)); }} />
         : <Enroll onDone={(d) => { void ctx.meta.set('device', d).then(() => setDevice(d)); }} />}

@@ -11,9 +11,9 @@ export function AppLayout() {
   const items = appRoutes.filter((r) => r.nav && !r.path.includes(':') && (r.access === 'public' || (!!session && (r.access === 'any' || hasAnyRole(r.access)))));
   return (
     <>
-      <header style={{ display: 'flex', gap: '1rem', padding: '.75rem 1rem', borderBottom: '1px solid var(--cep-border)', alignItems: 'center', flexWrap: 'wrap' }}>
-        <strong>{env.platformName}</strong>
-        <nav aria-label="Primary" style={{ display: 'flex', gap: '1rem', flex: 1, flexWrap: 'wrap' }}>
+      <header className="cep-header">
+        <Link className="cep-brand" to="/tickets">{env.platformName}</Link>
+        <nav aria-label="Primary" className="cep-nav">
           {items.map((r) => <Link key={r.path} to={r.path}>{r.nav}</Link>)}
           {session && hasAnyRole(['organizer', 'admin']) && recentEvents().map((e) => <Link key={e.id} to={`/organizer/events/${e.id}`}>{e.title}</Link>)}
         </nav>
@@ -21,7 +21,7 @@ export function AppLayout() {
           ? <button type="button" onClick={() => { void signOut(session.accessToken); setAccessToken(null); setSession(null); }}>Sign out ({session.displayName})</button>
           : <Link to="/login">Sign in</Link>}
       </header>
-      <main style={{ maxWidth: 960, margin: '0 auto', padding: '1rem' }}><Outlet /></main>
+      <main className="cep-main"><Outlet /></main>
     </>
   );
 }
