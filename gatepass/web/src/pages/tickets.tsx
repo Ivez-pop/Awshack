@@ -26,9 +26,10 @@ export function EventPage() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [reported, setReported] = useState(false);
+  const [ticketTypeId, setTicketTypeId] = useState('');
   async function register() {
     setPending(true); setError(null);
-    try { setResult(await reg.register(eventId)); } catch (e) { setError(message(e)); } finally { setPending(false); }
+    try { setResult(await reg.register(eventId, ticketTypeId ? { ticketTypeId } : {})); } catch (e) { setError(message(e)); } finally { setPending(false); }
   }
   async function report() {
     const reason = window.prompt('What is wrong with this event? An admin will review it.')?.trim();
@@ -63,6 +64,15 @@ export function EventPage() {
       )}
       {e.registrationClosesAt && <p>Registration closes {new Date(e.registrationClosesAt).toLocaleString()}</p>}
       {e.status === 'published' && !session && <p><Link className="cep-btn cep-btn-primary" to="/login" state={{ from: `/events/${eventId}` }}>Sign in to register</Link></p>}
+      {e.status === 'published' && session && !result && e.ticketTypes.length > 1 && (
+        <div className="cep-field">
+          <label htmlFor="ticket-type">Ticket type</label>
+          <select id="ticket-type" value={ticketTypeId} onChange={(ev) => setTicketTypeId(ev.target.value)}>
+            <option value="" disabled>Choose a ticket type</option>
+            {e.ticketTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </div>
+      )}
       {e.status === 'published' && session && !result && <Button type="button" disabled={pending} onClick={() => void register()}>{pending ? 'Registering…' : 'Register'}</Button>}
       {error && <ErrorState title="Could not register" message={error} />}
       {result?.status === 'confirmed' && <p role="status">You are registered. Your ticket was emailed and is under <Link to="/tickets">My tickets</Link>.</p>}
@@ -80,11 +90,18 @@ function Qr({ token }: { token: string }) {
 }
 
 function Ticket({ t }: { t: z.infer<typeof TicketSchema> }) {
+  const [note, setNote] = useState<string | null>(null);
+  async function resend() {
+    setNote(null);
+    try { await reg.resendTicket(t.id); setNote('Sent. Check your inbox.'); } catch (e) { setNote(message(e)); }
+  }
   return (
     <Card title={t.eventTitle ?? 'Ticket'}>
       <Qr token={t.qrToken} />
       <p>Home gate: <strong>{t.homeGate ? t.homeGate.name : 'not assigned yet'}</strong></p>
       <p>Valid until {new Date(t.expiresAt).toLocaleDateString()} · Ticket ID <code>{t.id}</code></p>
+      {t.status === 'valid' && <Button type="button" variant="ghost" onClick={() => void resend()}>Email me this ticket again</Button>}
+      {note && <p role="status">{note}</p>}
     </Card>
   );
 }

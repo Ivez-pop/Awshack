@@ -17,6 +17,7 @@ import type { CONFLICT_KINDS, CONFLICT_STATUSES, SCAN_RESULTS } from '../types';
  *  EVENT#<e>  CONFLICT#<id>     offline double-entry conflicts
  *  ENROLL#<h> META              one-time device enrolment code (hash)
  *  DEVTOKEN#<h> META            device credential (hash) -> device/event/gate
+ *  DEVICE#<d> META              pointer device -> event + credential hash (ownership and revocation)
  */
 export type ScanResult = (typeof SCAN_RESULTS)[number];
 export type Direction = 'entry' | 'exit';
@@ -55,6 +56,8 @@ export interface TicketItem {
   revoked?: boolean; revokedAt?: string; revokedReason?: string; revokedBy?: string;
   /** Self-registered tickets only (see RegistrationStore). */
   registrationId?: string; userId?: string; homeGateId?: string | null; qrToken?: string;
+  /** Self-registered tickets of an event with ticket types; absent = the implicit general type. */
+  ticketTypeId?: string;
 }
 export interface ScanRecord {
   scanId: string; eventId: string; gateId: string; deviceId: string | null; ticketId: string | null; direction: Direction;
@@ -137,12 +140,14 @@ export class GateFlowStore {
     const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
     const names: Record<string, string> = { '#s': 'status' }, values: Record<string, unknown> = { ':one': 1, ':c': 'cancelled', ':d': 'completed' };
     entries.forEach(([k, v], i) => { names[`#f${i}`] = k; values[`:v${i}`] = v; });
+    // registration ADDs into typeSold.<typeId>, which needs the map to exist
+    if (patch.ticketTypes) { entries.push(['typeSold', null]); names['#ts'] = 'typeSold'; values[':empty'] = {}; }
     let cond = 'attribute_exists(PK) AND NOT #s IN (:c, :d)';
     if (expectedVersion !== undefined) { cond += ' AND version = :ev'; values[':ev'] = expectedVersion; }
     try {
       const out = await this.db.send(new UpdateCommand({
         TableName: this.table, Key: { PK: ev(eventId), SK: 'META' }, ReturnValues: 'ALL_NEW', ConditionExpression: cond,
-        UpdateExpression: `${entries.length ? `SET ${entries.map((_, i) => `#f${i} = :v${i}`).join(', ')} ` : ''}ADD version :one`,
+        UpdateExpression: `${entries.length ? `SET ${entries.map(([k], i) => (k === 'typeSold' ? '#ts = if_not_exists(#ts, :empty)' : `#f${i} = :v${i}`)).join(', ')} ` : ''}ADD version :one`,
         ExpressionAttributeNames: names, ExpressionAttributeValues: values,
       }));
       return out.Attributes as EventItem;
@@ -327,8 +332,22 @@ export class GateFlowStore {
     await this.db.send(new TransactWriteCommand({ TransactItems: [
       { Put: { TableName: this.table, Item: { PK: ev(d.eventId), SK: `DEVICE#${item.deviceId}`, ...item } } },
       { Put: { TableName: this.table, Item: { PK: `DEVTOKEN#${tokenHash}`, SK: 'META', deviceId: item.deviceId, eventId: d.eventId, gateId: d.gateId, status: 'active' }, ConditionExpression: 'attribute_not_exists(PK)' } },
+      { Put: { TableName: this.table, Item: { PK: `DEVICE#${item.deviceId}`, SK: 'META', eventId: d.eventId, tokenHash } } },
     ] }));
     return item;
+  }
+  async getDeviceEventId(deviceId: string): Promise<string | null> { return (await this.get<{ eventId: string }>(`DEVICE#${deviceId}`, 'META'))?.eventId ?? null; }
+  listDevices(eventId: string) { return this.queryPrefix<DeviceItem>(ev(eventId), 'DEVICE#'); }
+  /** Marks the device and its credential revoked; the next request with that credential is unauthenticated. False if unknown. */
+  async revokeDevice(deviceId: string): Promise<boolean> {
+    const ptr = await this.get<{ eventId: string; tokenHash: string }>(`DEVICE#${deviceId}`, 'META');
+    if (!ptr) return false;
+    const set = { UpdateExpression: 'SET #s = :r', ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':r': 'revoked' } };
+    await this.db.send(new TransactWriteCommand({ TransactItems: [
+      { Update: { TableName: this.table, Key: { PK: ev(ptr.eventId), SK: `DEVICE#${deviceId}` }, ...set } },
+      { Update: { TableName: this.table, Key: { PK: `DEVTOKEN#${ptr.tokenHash}`, SK: 'META' }, ...set } },
+    ] }));
+    return true;
   }
   findDeviceByTokenHash(h: string) { return this.get<{ deviceId: string; eventId: string; gateId: string; status: string }>(`DEVTOKEN#${h}`, 'META'); }
 

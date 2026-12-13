@@ -8,12 +8,14 @@ import type { ParticipantImportReport } from '@contracts/modules/events/schemas'
 import { api } from '../api';
 import { gateFlowApi } from '../api/gate-flow';
 import { eventsApi } from '../api/events';
+import { registrationApi } from '../api/registrations';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
 
 const flow = gateFlowApi(api);
 const events = eventsApi(api);
+const registrations = registrationApi(api);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 /** Empty form inputs mean "not set", so the shared API schema sees undefined rather than "". */
 const blank = (v: unknown) => (v === '' || v == null ? undefined : v);
@@ -65,6 +67,7 @@ export function EventWorkspacePage() {
       <Schedule event={event} onChange={reload} />
       <TicketTypes event={event} onChange={reload} />
       <Poster event={event} onChange={reload} />
+      <Registrations event={event} />
       <Headcount eventId={eventId} />
       <Gates eventId={eventId} />
       <Certificates eventId={eventId} />
@@ -250,6 +253,31 @@ function Poster({ event, onChange }: CardProps) {
   );
 }
 
+/** Self-registrations and the waitlist (CSV-imported participants are listed under Participants). */
+function Registrations({ event }: { event: EventDetail }) {
+  const load = useCallback((s: AbortSignal) => Promise.all([registrations.listForEvent(event.id, s), registrations.listWaitlist(event.id, s)]), [event.id]);
+  const { state, reload } = useAsync(load);
+  const typeName = (id: string) => event.ticketTypes.find((t) => t.id === id)?.name ?? 'General';
+  return (
+    <Card title="Registrations">
+      {state.status === 'loading' && <LoadingState />}
+      {state.status === 'error' && <ErrorState title="Could not load registrations" message={state.error.message} onRetry={reload} />}
+      {state.status === 'success' && (() => {
+        const [all, waiting] = state.data;
+        const confirmed = all.filter((r) => r.status === 'confirmed').length;
+        return (
+          <>
+            <p><strong>{confirmed}</strong> confirmed{event.capacity ? ` of ${event.capacity}` : ''} · <strong>{waiting.length}</strong> waiting · {all.filter((r) => r.status === 'cancelled').length} cancelled</p>
+            {event.ticketTypes.length > 0 && <p>{event.ticketTypes.map((t) => `${t.name}: ${all.filter((r) => r.status === 'confirmed' && r.ticketTypeId === t.id).length}/${t.capacity}`).join(' · ')}</p>}
+            {waiting.length > 0 && <details><summary>Waitlist</summary><ol>{waiting.map((r) => <li key={r.id}>{typeName(r.ticketTypeId)} · joined {new Date(r.createdAt).toLocaleString()}</li>)}</ol></details>}
+          </>
+        );
+      })()}
+      <Button type="button" variant="ghost" onClick={reload}>Refresh</Button>
+    </Card>
+  );
+}
+
 function Headcount({ eventId }: { eventId: string }) {
   const [state, setState] = useState<{ data?: z.infer<typeof HeadcountSchema>; error?: string }>({});
   useEffect(() => {
@@ -325,11 +353,14 @@ function GateAccess({ gate, onChange }: { gate: GateView; onChange: () => void }
   const ids = (v: string) => v.split(/[\s,]+/).filter(Boolean);
   return (
     <details>
-      <summary>Ticket types and volunteers</summary>
+      <summary>Ticket types, volunteers and scanners</summary>
       <form onSubmit={(e) => { e.preventDefault(); const v = String(new FormData(e.currentTarget).get('types') ?? ''); void run(() => flow.setGateTicketTypes(gate.id, ids(v))); }}>
         <Field label="Allowed ticket type ids (blank = all)" name="types" defaultValue={gate.ticketTypeIds.join(', ')} />
         <Button type="submit" variant="ghost">Save allocation</Button>
       </form>
+      {!!gate.devices?.length && <ul>{gate.devices.map((dv) => (
+        <li key={dv.id}>Scanner {dv.name} · {dv.status}{dv.status === 'active' && <> <Button type="button" variant="ghost" onClick={() => { if (window.confirm(`Revoke ${dv.name}? It stops scanning at once and must be enrolled again.`)) void run(() => flow.revokeDevice(dv.id)); }}>Revoke</Button></>}</li>
+      ))}</ul>}
       <ul>
         {gate.volunteerIds.map((u) => <li key={u}><code>{u}</code> <Button type="button" variant="ghost" onClick={() => void run(() => flow.unassignVolunteer(gate.id, u))}>Remove</Button></li>)}
       </ul>

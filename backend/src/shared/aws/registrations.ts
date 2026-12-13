@@ -16,17 +16,21 @@ import { sha256Hex } from './store';
  *  EVENT#<e>  META                      `registered` (seats taken) and `waitJoins` counters
  *
  * Capacity is enforced by a conditional ADD on the event's counter inside the same transaction that writes the registration and ticket.
+ * Ticket types add a per-type counter in the META map `typeSold` (created by GateFlowStore.updateEvent with the types).
  */
 export interface RegItem {
   registrationId: string; eventId: string; userId: string; email: string; name: string;
   status: 'confirmed' | 'waitlisted' | 'cancelled'; createdAt: string; ticketId: string | null; waitKey: string | null; cancelledAt?: string;
+  /** Absent = the implicit general type (events without ticket types). */
+  ticketTypeId?: string;
 }
 export type NewTicket = Omit<TicketItem, 'ticketId' | 'eventId' | 'email' | 'name' | 'state' | 'emailStatus'>;
 export type RegisterResult =
   | { kind: 'confirmed'; reg: RegItem; ticket: TicketItem }
   | { kind: 'waitlisted'; reg: RegItem }
   | { kind: 'existing'; reg: RegItem }
-  | { kind: 'email_taken' };
+  | { kind: 'email_taken' }
+  | { kind: 'type_full' };
 export type CancelResult =
   | { kind: 'cancelled'; reg: RegItem; promoted: { reg: RegItem; ticket: TicketItem } | null }
   | { kind: 'attended' };
@@ -60,6 +64,26 @@ export class RegistrationStore {
     const regs = await Promise.all(idx.map((i) => this.get<RegItem>(ev(i.eventId), `REG#${userId}`)));
     return regs.filter((r): r is RegItem => !!r).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  /** Every registration of an event (all statuses), oldest first. */
+  async listForEvent(eventId: string): Promise<RegItem[]> {
+    const out: RegItem[] = [];
+    let ExclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const r = await this.db.send(new QueryCommand({
+        TableName: this.table, ConsistentRead: true, ExclusiveStartKey,
+        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :p)', ExpressionAttributeValues: { ':pk': ev(eventId), ':p': 'REG#' },
+      }));
+      out.push(...((r.Items ?? []) as RegItem[]));
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+  /** Waiting registrations in promotion order. */
+  async listWaitlist(eventId: string): Promise<RegItem[]> {
+    const heads = await this.query<{ userId: string }>(ev(eventId), 'WAIT#');
+    const regs = await Promise.all(heads.map((h) => this.get<RegItem>(ev(eventId), `REG#${h.userId}`)));
+    return regs.filter((r): r is RegItem => r?.status === 'waitlisted');
+  }
   /** 1-based place in the waitlist, or null when not waiting. */
   async waitlistPosition(reg: RegItem): Promise<number | null> {
     if (reg.status !== 'waitlisted' || !reg.waitKey) return null;
@@ -91,32 +115,34 @@ export class RegistrationStore {
    * Confirms if a seat is free, else joins the waitlist; both are one transaction. A second call by the same user returns the live registration.
    * Retries when the answer changes under us (a seat frees between the two attempts).
    */
-  async register(a: { event: EventItem; userId: string; email: string; name: string; at: Date; ticket: NewTicket }): Promise<RegisterResult> {
-    const { event: e, userId } = a;
+  async register(a: { event: EventItem; userId: string; email: string; name: string; at: Date; ticket: NewTicket; ticketType?: { id: string; capacity: number } }): Promise<RegisterResult> {
+    const { event: e, userId, ticketType: tt } = a;
     const TableName = this.table;
     const eventKey = { PK: ev(e.eventId), SK: 'META' };
     const emailKey = { PK: ev(e.eventId), SK: `EMAIL#${sha256Hex(a.email)}` };
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const regId = randomUUID();
-      const base: RegItem = { registrationId: regId, eventId: e.eventId, userId, email: a.email, name: a.name, status: 'confirmed', createdAt: a.at.toISOString(), ticketId: null, waitKey: null };
+      const base: RegItem = { registrationId: regId, eventId: e.eventId, userId, email: a.email, name: a.name, status: 'confirmed', createdAt: a.at.toISOString(), ticketId: null, waitKey: null, ...(tt ? { ticketTypeId: tt.id } : {}) };
       const common = (reg: RegItem) => [
         { Put: { TableName, Item: { PK: ev(e.eventId), SK: `REG#${userId}`, ...reg }, ConditionExpression: 'attribute_not_exists(PK) OR #s = :cancelled', ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':cancelled': 'cancelled' } } },
         { Put: { TableName, Item: { PK: `REG#${regId}`, SK: 'META', eventId: e.eventId, userId } } },
         { Put: { TableName, Item: { PK: `USER#${userId}`, SK: `REG#${e.eventId}`, registrationId: regId, eventId: e.eventId } } },
         { Put: { TableName, Item: { ...emailKey, registrationId: regId }, ConditionExpression: 'attribute_not_exists(PK)' } },
       ];
-      const names = { '#s': 'status', '#cap': 'capacity', '#reg': 'registered' };
+      const names: Record<string, string> = { '#s': 'status', '#cap': 'capacity', '#reg': 'registered', ...(tt ? { '#tt': tt.id } : {}) };
+      const typeCond = tt ? ' AND (attribute_not_exists(typeSold.#tt) OR typeSold.#tt < :tcap)' : '';
+      const typeVals = tt ? { ':tcap': tt.capacity } : {};
       const dup = async (): Promise<RegisterResult | null> => {
         const ex = await this.get<RegItem>(ev(e.eventId), `REG#${userId}`);
         return ex && ex.status !== 'cancelled' ? { kind: 'existing', reg: ex } : null;
       };
 
       const reg: RegItem = { ...base, ticketId: null };
-      const ticket = this.mkTicket(reg, a.ticket);
+      const ticket = { ...this.mkTicket(reg, a.ticket), ...(tt ? { ticketTypeId: tt.id } : {}) };
       const confirmed: RegItem = { ...reg, ticketId: ticket.ticketId };
       try {
         await this.db.send(new TransactWriteCommand({ TransactItems: [
-          { Update: { TableName, Key: eventKey, ConditionExpression: '#s = :pub AND (attribute_not_exists(#cap) OR #cap = :null OR attribute_not_exists(#reg) OR #reg < #cap)', UpdateExpression: 'ADD #reg :one', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':pub': 'published', ':null': null, ':one': 1 } } },
+          { Update: { TableName, Key: eventKey, ConditionExpression: `#s = :pub AND (attribute_not_exists(#cap) OR #cap = :null OR attribute_not_exists(#reg) OR #reg < #cap)${typeCond}`, UpdateExpression: tt ? 'ADD #reg :one, typeSold.#tt :one' : 'ADD #reg :one', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':pub': 'published', ':null': null, ':one': 1, ...typeVals } } },
           ...common(confirmed), ...this.ticketItems(e.eventId, ticket),
         ] }));
         return { kind: 'confirmed', reg: confirmed, ticket };
@@ -128,12 +154,17 @@ export class RegistrationStore {
         if (!f[0]) throw err;
       }
 
+      // A sold-out ticket type has no waitlist of its own: the attendee picks another type.
+      if (tt) {
+        const cur = await this.get<EventItem & { typeSold?: Record<string, number> }>(ev(e.eventId), 'META');
+        if ((cur?.typeSold?.[tt.id] ?? 0) >= tt.capacity) return { kind: 'type_full' };
+      }
       // No seat: join the waitlist, but only while the event is still full (otherwise loop and take the seat).
       const waitKey = `WAIT#${String(a.at.getTime()).padStart(15, '0')}#${regId}`;
       const waiting: RegItem = { ...base, status: 'waitlisted', waitKey };
       try {
         await this.db.send(new TransactWriteCommand({ TransactItems: [
-          { Update: { TableName, Key: eventKey, ConditionExpression: '#s = :pub AND attribute_exists(#reg) AND #cap <> :null AND #reg >= #cap', UpdateExpression: 'ADD waitJoins :one', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':pub': 'published', ':null': null, ':one': 1 } } },
+          { Update: { TableName, Key: eventKey, ConditionExpression: '#s = :pub AND attribute_exists(#reg) AND #cap <> :null AND #reg >= #cap', UpdateExpression: 'ADD waitJoins :one', ExpressionAttributeNames: { '#s': 'status', '#cap': 'capacity', '#reg': 'registered' }, ExpressionAttributeValues: { ':pub': 'published', ':null': null, ':one': 1 } } },
           ...common(waiting),
           { Put: { TableName, Item: { PK: ev(e.eventId), SK: waitKey, registrationId: regId, userId } } },
         ] }));
@@ -178,12 +209,22 @@ export class RegistrationStore {
           ExpressionAttributeNames: { '#state': 'state' }, ExpressionAttributeValues: { ':issued': 'issued', ':t': true, ':at': now, ':why': 'registration cancelled', ':by': by },
         } };
         const items: unknown[] = [cancelReg('confirmed'), revoke, freeEmail];
+        // per-type seat counters: the cancelled type frees one, a promoted registration takes one of its own type
+        // shortcut: promotion is FIFO across types and may push the promoted type past its cap. Upgrade with per-type waitlists.
+        const typeMoves = (promotedType?: string) => {
+          const parts: string[] = [], names: Record<string, string> = {};
+          if (reg.ticketTypeId) { parts.push('typeSold.#out :minus'); names['#out'] = reg.ticketTypeId; }
+          if (promotedType) { parts.push('typeSold.#in :one'); names['#in'] = promotedType; }
+          return { parts, names };
+        };
         let promoted: { reg: RegItem; ticket: TicketItem } | null = null;
         if (head) {
           const w = await this.get<RegItem>(ev(reg.eventId), `REG#${head.userId}`);
           if (!w || w.status !== 'waitlisted') continue; // stale head: someone else just changed it
-          const ticket = this.mkTicket(w, nextTicket());
+          const ticket = { ...this.mkTicket(w, nextTicket()), ...(w.ticketTypeId ? { ticketTypeId: w.ticketTypeId } : {}) };
           promoted = { reg: { ...w, status: 'confirmed', ticketId: ticket.ticketId, waitKey: null }, ticket };
+          const m = reg.ticketTypeId === w.ticketTypeId ? { parts: [], names: {} } : typeMoves(w.ticketTypeId);
+          if (m.parts.length) items.push({ Update: { TableName, Key: { PK: ev(reg.eventId), SK: 'META' }, UpdateExpression: `ADD ${m.parts.join(', ')}`, ExpressionAttributeNames: m.names, ExpressionAttributeValues: { ':minus': -1, ':one': 1 } } });
           items.push(
             { Update: { TableName, Key: { PK: ev(reg.eventId), SK: `REG#${head.userId}` }, ConditionExpression: '#s = :w', UpdateExpression: 'SET #s = :c, ticketId = :t REMOVE waitKey', ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':w': 'waitlisted', ':c': 'confirmed', ':t': ticket.ticketId } } },
             { Delete: { TableName, Key: { PK: ev(reg.eventId), SK: head.SK }, ConditionExpression: 'attribute_exists(PK)' } },
@@ -192,7 +233,11 @@ export class RegistrationStore {
         } else {
           // Nobody waiting when we looked: free the seat only if nobody has joined since (waitJoins only ever grows).
           const seen = event?.waitJoins ?? 0;
-          items.push({ Update: { TableName, Key: { PK: ev(reg.eventId), SK: 'META' }, ConditionExpression: seen === 0 ? 'attribute_not_exists(waitJoins) OR waitJoins = :seen' : 'waitJoins = :seen', UpdateExpression: 'ADD registered :minus', ExpressionAttributeValues: { ':seen': seen, ':minus': -1 } } });
+          const m = typeMoves();
+          items.push({ Update: {
+            TableName, Key: { PK: ev(reg.eventId), SK: 'META' }, ConditionExpression: seen === 0 ? 'attribute_not_exists(waitJoins) OR waitJoins = :seen' : 'waitJoins = :seen',
+            UpdateExpression: `ADD ${['registered :minus', ...m.parts].join(', ')}`, ...(m.parts.length ? { ExpressionAttributeNames: m.names } : {}), ExpressionAttributeValues: { ':seen': seen, ':minus': -1 },
+          } });
         }
         await this.db.send(new TransactWriteCommand({ TransactItems: items as never }));
         return { kind: 'cancelled', reg: { ...reg, status: 'cancelled', cancelledAt: now }, promoted };

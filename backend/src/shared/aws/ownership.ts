@@ -24,6 +24,7 @@ export function createOwnershipResolver(store: GateFlowStore): OwnershipResolver
       else if (resource === 'gate') eventId = await store.getGateEventId(id);
       else if (resource === 'conflict') eventId = await store.getConflictEventId(id);
       else if (resource === 'ticket') eventId = await store.getTicketEventId(id);
+      else if (resource === 'device') eventId = await store.getDeviceEventId(id);
       else return false;
       if (!eventId) return false;
       return (await store.getEvent(eventId))?.ownerSub === principal.userId;

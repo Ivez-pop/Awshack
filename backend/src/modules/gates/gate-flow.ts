@@ -37,8 +37,8 @@ export const GATE_FLOW_OPERATION_IDS = [
   'events.create', 'events.importParticipants', 'events.listParticipants', 'gates.create', 'gates.list', 'gates.createEnrollmentCode',
   'gates.enrollDevice', 'gates.getDeviceConfig', 'gates.submitScan', 'gates.syncScans', 'gates.headcount', 'gates.exportAttendance',
   'ticketing.getVerificationKeys', 'ticketing.getOfflineSnapshot', 'gates.manualAttendance',
-  'gates.listConflicts', 'gates.resolveConflict', 'gates.scanAuditLog', 'ticketing.revokeTicket',
-  'gates.update', 'gates.setTicketTypes', 'gates.assignVolunteer', 'gates.unassignVolunteer',
+  'gates.listConflicts', 'gates.resolveConflict', 'gates.scanAuditLog', 'ticketing.revokeTicket', 'ticketing.verify',
+  'gates.update', 'gates.setTicketTypes', 'gates.assignVolunteer', 'gates.unassignVolunteer', 'gates.revokeDevice',
   'gates.issueCertificates', 'gates.listMyCertificates', 'gates.verifyCertificate',
 ] as const;
 
@@ -142,6 +142,19 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
   }
   const gateLoader = (p: Extract<Principal, { kind: 'device' }>) => { let g: Promise<GateItem | null> | undefined; return () => (g ??= store.getGate(p.eventId, p.gateId)); };
   const outcome = (r: ScanRecord) => ({ scanId: r.scanId, result: r.result, ...(r.duplicateOfScanId ? { duplicateOfScanId: r.duplicateOfScanId } : {}), ...(r.conflictId ? { conflictId: r.conflictId } : {}) });
+
+  /** Online check with no attendance side effects (no scan record, no headcount change). Judged for the device's own event and gate. */
+  const verify: Handler = async ({ principal, body }) => {
+    const p = device(principal);
+    const b = body as Body<typeof tickets.VerifyTicketBody>;
+    const v = await verifyTicketToken(b.qrToken, { keys: await d.signer.verificationKeys(), nowSeconds: Math.floor(now().getTime() / 1000), expectedEventId: p.eventId });
+    if (!v.ok) return { valid: false, reason: v.reason === 'expired' ? 'expired' : v.reason === 'wrong_event' ? 'wrong_event' : 'invalid_signature' };
+    const t = await store.getTicket(p.eventId, v.payload.tid);
+    if (!t) return { valid: false, reason: 'unknown_ticket', ticketId: v.payload.tid };
+    if (t.revoked) return { valid: false, reason: 'revoked', ticketId: t.ticketId };
+    if (b.gateId !== p.gateId || !gateAllowsTicketType((await store.getGate(p.eventId, p.gateId))?.ticketTypeIds, v.payload.tt)) return { valid: false, reason: 'wrong_gate', ticketId: t.ticketId };
+    return { valid: true, ticketId: t.ticketId, holder: { displayName: t.name } };
+  };
 
   const submitScan: Handler = async ({ principal, body }) => {
     const p = device(principal);
@@ -317,8 +330,15 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
       return gateView(await store.createGate(params.eventId!, { name: b.name, capacity: b.capacity ?? null }));
     },
     'gates.list': async ({ params }) => {
-      const [list, vols] = await Promise.all([store.listGates(params.eventId!), store.listVolunteers(params.eventId!)]);
-      return { items: list.map((g) => gateView(g, vols.filter((v) => v.gateId === g.gateId).map((v) => v.userId))), nextCursor: null };
+      const [list, vols, devices] = await Promise.all([store.listGates(params.eventId!), store.listVolunteers(params.eventId!), store.listDevices(params.eventId!)]);
+      return { items: list.map((g) => ({
+        ...gateView(g, vols.filter((v) => v.gateId === g.gateId).map((v) => v.userId)),
+        devices: devices.filter((x) => x.gateId === g.gateId).map((x) => ({ id: x.deviceId, name: x.name, status: x.status })),
+      })), nextCursor: null };
+    },
+    'gates.revokeDevice': async ({ params }) => {
+      if (!(await store.revokeDevice(params.deviceId!))) throw new AppError('NOT_FOUND', 'Device not found.');
+      return { ok: true };
     },
     'gates.update': updateGate,
     'gates.setTicketTypes': setTicketTypes,
@@ -338,6 +358,7 @@ export function createGateFlowHandlers(d: FlowDeps): HandlerMap {
     'gates.resolveConflict': resolveConflict,
     'gates.scanAuditLog': scanAuditLog,
     'ticketing.revokeTicket': revokeTicket,
+    'ticketing.verify': verify,
     'gates.exportAttendance': exportAttendance,
     'ticketing.getVerificationKeys': verificationKeys,
     'ticketing.getOfflineSnapshot': offlineSnapshot,

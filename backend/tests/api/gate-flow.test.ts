@@ -269,9 +269,9 @@ describe.skipIf(!DDB_LOCAL_DIR)('gate flow on DynamoDB', () => {
     expect(Object.keys(handlers).sort()).toEqual([...GATE_FLOW_OPERATION_IDS].sort());
   });
 
-  it('every other module still answers 501', async () => {
+  it('operations outside the gate flow answer 501', async () => {
     expect((await call('POST', `/v1/events/${eventId}/publish`, alice)).status).toBe(501);
     expect((await call('POST', '/v1/auth/login', null, { email: 'a@example.edu', password: 'x' })).status).toBe(501);
-    expect((await call('POST', `/v1/events/${eventId}/certificates`, alice, {})).status).toBe(501);
+    expect((await call('GET', '/v1/organizers', alice)).status).toBe(501);
   });
 });

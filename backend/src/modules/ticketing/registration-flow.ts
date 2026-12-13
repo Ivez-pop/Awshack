@@ -26,6 +26,7 @@ export interface RegistrationDeps {
 export const REGISTRATION_OPERATION_IDS = [
   'events.get', 'events.publish', 'ticketing.register', 'ticketing.listMine', 'ticketing.getRegistration',
   'ticketing.cancelRegistration', 'ticketing.listMyTickets', 'ticketing.getTicket',
+  'ticketing.listForEvent', 'ticketing.listWaitlist', 'ticketing.resendTicketEmail',
 ] as const;
 
 const user = (p: Principal | null) => { if (p?.kind !== 'user') throw new AppError('FORBIDDEN', 'User credentials required.'); return p; };
@@ -44,14 +45,14 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
   const newTicket = (): NewTicket => ({ expiresAt: iso(new Date(now().getTime() + d.ticketTtlDays * 86_400_000)) });
 
   const regView = async (r: RegItem) => ({
-    id: r.registrationId, eventId: r.eventId, ticketTypeId: GENERAL_TICKET_TYPE_ID, status: r.status,
+    id: r.registrationId, eventId: r.eventId, ticketTypeId: r.ticketTypeId ?? GENERAL_TICKET_TYPE_ID, status: r.status,
     waitlistPosition: await regs.waitlistPosition(r), ticketId: r.status === 'confirmed' ? r.ticketId : null, createdAt: r.createdAt,
   });
 
   /** Signs (same payload format as CSV-imported tickets), stores the token, and emails it. A mail failure never undoes the registration; emailStatus records it. */
   async function sign(t: TicketItem): Promise<string> {
     if (t.qrToken) return t.qrToken;
-    const qrToken = await signTicketToken({ v: 1, kid: d.signer.kid, tid: t.ticketId, eid: t.eventId, tt: 'general', exp: Math.floor(Date.parse(t.expiresAt) / 1000) }, d.signer.sign);
+    const qrToken = await signTicketToken({ v: 1, kid: d.signer.kid, tid: t.ticketId, eid: t.eventId, tt: t.ticketTypeId ?? 'general', exp: Math.floor(Date.parse(t.expiresAt) / 1000) }, d.signer.sign);
     await regs.setQrToken(t.eventId, t.ticketId, qrToken);
     return qrToken;
   }
@@ -81,15 +82,20 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
   const register: Handler = async ({ principal, params, body }) => {
     const u = user(principal);
     const b = body as z.infer<typeof RegisterForEventBody>;
-    if (b.ticketTypeId && b.ticketTypeId !== GENERAL_TICKET_TYPE_ID) throw new AppError('UNPROCESSABLE', 'Unknown ticket type.');
     const event = await store.getEvent(params.eventId!);
     if (!event || event.status !== 'published') throw new AppError('NOT_FOUND', 'Event not found.');
+    // Events with ticket types need one picked (a single type is picked for you); events without accept only the implicit general type.
+    const types = event.ticketTypes ?? [];
+    const ticketType = types.length ? (b.ticketTypeId ? types.find((t) => t.id === b.ticketTypeId) : types.length === 1 ? types[0] : undefined) : undefined;
+    if (types.length && !ticketType) throw new AppError('UNPROCESSABLE', b.ticketTypeId ? 'Unknown ticket type.' : 'Choose a ticket type.');
+    if (!types.length && b.ticketTypeId && b.ticketTypeId !== GENERAL_TICKET_TYPE_ID) throw new AppError('UNPROCESSABLE', 'Unknown ticket type.');
     const at = now();
     if (event.registrationOpensAt && Date.parse(event.registrationOpensAt) > at.getTime()) throw new AppError('CONFLICT', 'Registration has not opened yet.');
     if (event.registrationClosesAt && Date.parse(event.registrationClosesAt) <= at.getTime()) throw new AppError('CONFLICT', 'Registration has closed.');
     const me = await d.users.lookup(u.userId); // identity: the verified token's sub only
-    const r = await regs.register({ event, userId: u.userId, email: me.email, name: me.name, at, ticket: newTicket() });
+    const r = await regs.register({ event, userId: u.userId, email: me.email, name: me.name, at, ticket: newTicket(), ...(ticketType ? { ticketType } : {}) });
     if (r.kind === 'email_taken') throw new AppError('CONFLICT', 'This email already holds a ticket for this event.');
+    if (r.kind === 'type_full') throw new AppError('CONFLICT', `${ticketType!.name} tickets are sold out. Choose another ticket type.`);
     if (r.kind === 'confirmed') await issue(r.ticket, event.title);
     return regView(r.reg);
   };
@@ -109,7 +115,7 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
     if (!gateId) { gateId = (await pickGate(t.eventId, t.ticketId))?.gateId ?? null; if (gateId) await regs.setHomeGate(t.eventId, t.ticketId, gateId); }
     const gate = gateId ? await store.getGate(t.eventId, gateId) : null;
     return {
-      id: t.ticketId, eventId: t.eventId, registrationId: regId, ticketTypeId: GENERAL_TICKET_TYPE_ID, status: t.revoked ? 'revoked' : 'valid',
+      id: t.ticketId, eventId: t.eventId, registrationId: regId, ticketTypeId: t.ticketTypeId ?? GENERAL_TICKET_TYPE_ID, status: t.revoked ? 'revoked' : 'valid',
       expiresAt: t.expiresAt, qrToken, eventTitle: event?.title, homeGate: gate ? { id: gate.gateId, name: gate.name } : null,
     };
   };
@@ -129,6 +135,27 @@ export function createRegistrationHandlers(d: RegistrationDeps): HandlerMap {
       return eventView(r.event, d.assetUrl);
     },
     'ticketing.register': register,
+    'ticketing.listForEvent': async ({ params, query }) => {
+      const status = (query as { status?: RegItem['status'] }).status;
+      const all = (await regs.listForEvent(params.eventId!)).filter((r) => !status || r.status === status);
+      return { items: await Promise.all(all.map(regView)), nextCursor: null };
+    },
+    'ticketing.listWaitlist': async ({ params }) => {
+      const waiting = await regs.listWaitlist(params.eventId!);
+      return { items: waiting.map((r, i) => ({ id: r.registrationId, eventId: r.eventId, ticketTypeId: r.ticketTypeId ?? GENERAL_TICKET_TYPE_ID, status: r.status, waitlistPosition: i + 1, ticketId: null, createdAt: r.createdAt })), nextCursor: null };
+    },
+    /** The holder re-sends their own ticket; the event's organiser or an admin can re-send anyone's. */
+    'ticketing.resendTicketEmail': async ({ principal, params }) => {
+      const u = user(principal);
+      const eventId = await store.getTicketEventId(params.ticketId!);
+      const t = eventId ? await regs.getTicket(eventId, params.ticketId!) : null;
+      const event = eventId ? await store.getEvent(eventId) : null;
+      if (!t || !event || !(t.userId === u.userId || event.ownerSub === u.userId || u.roles.includes('admin'))) throw new AppError('NOT_FOUND', 'Ticket not found.');
+      if (t.revoked) throw new AppError('CONFLICT', 'This ticket was revoked.');
+      await issue(t, event.title);
+      if ((await regs.getTicket(t.eventId, t.ticketId))?.emailStatus === 'failed') throw new AppError('INTERNAL', 'The email could not be sent. Try again later.');
+      return { ok: true };
+    },
     'ticketing.listMine': async ({ principal }) => ({ items: await Promise.all((await regs.listMine(user(principal).userId)).map(regView)), nextCursor: null }),
     'ticketing.getRegistration': async ({ principal, params }) => regView((await load(principal, params.registrationId!)).reg),
     'ticketing.cancelRegistration': cancel,

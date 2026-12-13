@@ -30,5 +30,6 @@ export const gateFlowApi = (api: ApiClient) => ({
   resolveConflict: (conflictId: string, body: z.input<typeof ResolveConflictBody>) => api.request('POST', `/v1/scan-conflicts/${conflictId}/resolution`, { body, schema: ScanConflictSchema }),
   scanAuditLog: (eventId: string, signal?: AbortSignal) => api.request('GET', `/v1/events/${eventId}/scan-audit-log`, { schema: z.array(ScanAuditSchema), signal }),
   revokeTicket: (ticketId: string, body: z.input<typeof RevokeTicketBody>) => api.request('POST', `/v1/tickets/${ticketId}/revoke`, { body, schema: OkMessage }),
+  revokeDevice: (deviceId: string) => api.request('DELETE', `/v1/scanner-devices/${deviceId}`, { schema: OkMessage }),
   createEnrollmentCode: (gateId: string) => api.request('POST', `/v1/gates/${gateId}/device-enrollment-codes`, { schema: EnrollmentCodeSchema }),
 });

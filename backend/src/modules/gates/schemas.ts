@@ -9,6 +9,8 @@ export const gateAllowsTicketType = (allowed: readonly string[] | undefined, tt:
 export const GateSchema = z.object({
   id: IdSchema, eventId: IdSchema, name: z.string(), capacity: z.number().int().nullable(),
   status: z.enum(GATE_STATUSES), ticketTypeIds: z.array(IdSchema), volunteerIds: z.array(UserIdSchema),
+  /** Enrolled scanner phones; listed by gates.list only. */
+  devices: z.array(z.object({ id: IdSchema, name: z.string(), status: z.enum(['active', 'revoked']) })).optional(),
 });
 export const CreateGateBody = z.object({ name: z.string().trim().min(1).max(60), capacity: z.number().int().min(1).optional() });
 export const UpdateGateBody = CreateGateBody.partial().extend({ status: z.enum(GATE_STATUSES).optional() });

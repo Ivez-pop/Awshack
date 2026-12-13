@@ -121,6 +121,15 @@ export class MemoryGateFlowStore {
     return item;
   }
   async findDeviceByTokenHash(h: string) { return this.tokens.get(h) ?? null; }
+  async getDeviceEventId(id: string) { return this.devices.get(id)?.eventId ?? null; }
+  async listDevices(eventId: string) { return [...this.devices.values()].filter((d) => d.eventId === eventId); }
+  async revokeDevice(id: string) {
+    const d = this.devices.get(id);
+    if (!d) return false;
+    this.devices.set(id, { ...d, status: 'revoked' as const });
+    for (const [h, t] of this.tokens) if (t.deviceId === id) this.tokens.set(h, { ...t, status: 'revoked' });
+    return true;
+  }
 
   async getScan(eventId: string, scanId: string) { const s = this.scans.get(scanId); return s && s.eventId === eventId ? s : null; }
   async recordRejected(rec: ScanRecord) {
