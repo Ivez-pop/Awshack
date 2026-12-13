@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATE_FLOW_OPERATION_IDS } from '../../src/modules/gates/gate-flow';
+import { ANALYTICS_OPERATION_IDS } from '../../src/modules/analytics';
 import { generate } from '../../scripts/generate-openapi';
 
 const dir = join(import.meta.dirname, '../../../docs/api/openapi');
@@ -30,9 +31,9 @@ describe('OpenAPI documents', () => {
       }
     }
   });
-  it('marks exactly the platform and gate-flow endpoints as implemented', () => {
+  it('marks exactly the platform, gate-flow and analytics endpoints as implemented', () => {
     const implemented = Object.values(all.paths).flatMap((i) => Object.values(i as Record<string, any>)).filter((o) => o['x-implementation-status'] === 'implemented').map((o) => o.operationId);
-    expect(implemented.sort()).toEqual([...GATE_FLOW_OPERATION_IDS, 'platform.health', 'platform.ready'].sort());
+    expect(implemented.sort()).toEqual([...GATE_FLOW_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS, 'platform.health', 'platform.ready'].sort());
   });
   it('uses a schema reference-free, valid OpenAPI 3.1 skeleton', () => {
     expect(all.openapi).toBe('3.1.0');
