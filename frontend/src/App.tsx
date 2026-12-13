@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { initMotionKit } from './lib/motionKit';
 import { ChatbotModal } from './components/ChatbotModal';
 import { HomeModal } from './components/HomeModal';
+import { UpcomingEventsModal } from './components/UpcomingEventsModal';
 
 function ArrowIcon() {
   return (
@@ -15,6 +16,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [homeOpen, setHomeOpen] = useState(false);
+  const [upcomingOpen, setUpcomingOpen] = useState(false);
   const [contactStatus, setContactStatus] = useState('');
   const [newsNote, setNewsNote] = useState('No spam, one email a month, unsubscribe in one click.');
   const [heroOffscreen, setHeroOffscreen] = useState(false);
@@ -130,7 +132,7 @@ export default function App() {
           <ul data-8b-items=":scope > li">
             <li><a className="m-link-2" href="#hero" onClick={(e) => { e.preventDefault(); setHomeOpen(true); }}>Home</a></li>
             <li><a className="m-link-2" href="#statement">About</a></li>
-            <li><a className="m-link-2" href="#capabilities">Upcoming Events</a></li>
+            <li><a className="m-link-2" href="#capabilities" onClick={(e) => { e.preventDefault(); setUpcomingOpen(true); }}>Upcoming Events</a></li>
             <li><a className="m-link-2" href="#work" onClick={(e) => { e.preventDefault(); setChatbotOpen(true); }}>AI Chatbot</a></li>
           </ul>
         </nav>
@@ -173,7 +175,7 @@ export default function App() {
           <ul className="menu__list" data-8b-items=":scope > li">
             <li><a href="#hero" onClick={(e) => { e.preventDefault(); closeMenu(false); setHomeOpen(true); }}>Home<span className="m-dot" aria-hidden="true" /></a></li>
             <li><a href="#statement" onClick={() => closeMenu(false)}>About<span className="m-dot" aria-hidden="true" /></a></li>
-            <li><a href="#capabilities" onClick={() => closeMenu(false)}>Upcoming Events<span className="m-dot" aria-hidden="true" /></a></li>
+            <li><a href="#capabilities" onClick={(e) => { e.preventDefault(); closeMenu(false); setUpcomingOpen(true); }}>Upcoming Events<span className="m-dot" aria-hidden="true" /></a></li>
             <li><a href="#work" onClick={(e) => { e.preventDefault(); closeMenu(false); setChatbotOpen(true); }}>AI Chatbot<span className="m-dot" aria-hidden="true" /></a></li>
           </ul>
           <p className="m-text menu__foot">events@Eventra.edu Â· AWS Serverless &amp; Fastify</p>
@@ -752,6 +754,7 @@ export default function App() {
 
       <ChatbotModal open={chatbotOpen} onClose={() => setChatbotOpen(false)} />
       <HomeModal open={homeOpen} onClose={() => setHomeOpen(false)} />
+      <UpcomingEventsModal open={upcomingOpen} onClose={() => setUpcomingOpen(false)} />
     </>
   );
 }
