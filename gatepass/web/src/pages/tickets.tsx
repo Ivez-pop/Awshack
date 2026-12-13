@@ -12,6 +12,7 @@ import { useAsync } from '../api/use-async';
 import { useAuth } from '../auth/auth-context';
 import { when } from './discover';
 import { Announcements, EventRoom } from './room';
+import { AssistantChat } from './ai';
 
 const reg = registrationApi(api);
 const flow = gateFlowApi(api);
@@ -51,6 +52,7 @@ export function EventPage() {
       {e.status === 'cancelled' && <ErrorState title="This event was cancelled" message="Registrations are closed and tickets are no longer valid." />}
       <p style={{ whiteSpace: 'pre-line' }}>{e.description}</p>
       <Announcements eventId={eventId} />
+      {session && (e.status === 'published' || e.status === 'completed') && <AssistantChat eventId={eventId} />}
       {e.schedule.length > 0 && (
         <Card title="Schedule">
           <ul>{e.schedule.map((s, i) => <li key={i}><strong>{s.title}</strong> · {when(s)}{s.venue ? ` · ${s.venue}` : ''}</li>)}</ul>

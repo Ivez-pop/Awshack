@@ -31,6 +31,8 @@ export const ConfigSchema = z.object({
   BEDROCK_EXTRACTION_MODEL_ID: optionalStr,
   BEDROCK_ASSISTANT_MODEL_ID: optionalStr,
   BEDROCK_EMBEDDING_MODEL_ID: optionalStr,
+  /** IANA zone poster dates and times are read in. */
+  CAMPUS_TIMEZONE: z.string().default('UTC').refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } }, 'Unknown IANA time zone'),
 }).refine((c) => c.NODE_ENV !== 'production' || c.CORS_ORIGINS.length > 0, {
   message: 'CORS_ORIGINS must be set in production', path: ['CORS_ORIGINS'],
 });

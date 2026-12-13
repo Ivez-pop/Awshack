@@ -11,6 +11,7 @@ import { eventsApi } from '../api/events';
 import { registrationApi } from '../api/registrations';
 import { analyticsApi } from '../api/analytics';
 import { Announcements, EventRoom } from './room';
+import { AssistantAdmin, PosterScan } from './ai';
 import { downloadText } from '../download';
 import { useAsync } from '../api/use-async';
 import { useForm } from '../forms';
@@ -38,8 +39,11 @@ export function EventCreatePage() {
     navigate(`/organizer/events/${e.id}`);
   });
   return (
+    <>
+    <h1>Create event</h1>
+    <PosterScan onConfirmed={(id) => navigate(`/organizer/events/${id}`)} />
     <form noValidate onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget); }}>
-      <h1>Create event</h1>
+      <h2>Or fill in the details</h2>
       <Field label="Title" name="title" error={errors.title} />
       <Field label="Category" name="category" error={errors.category} />
       <TextArea label="Description" name="description" error={errors.description} />
@@ -51,6 +55,7 @@ export function EventCreatePage() {
       {submitError && <ErrorState title="Could not create event" message={submitError} />}
       <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Create event'}</Button>
     </form>
+    </>
   );
 }
 
@@ -70,6 +75,8 @@ export function EventWorkspacePage() {
       <Schedule event={event} onChange={reload} />
       <TicketTypes event={event} onChange={reload} />
       <Poster event={event} onChange={reload} />
+      <PosterScan eventId={event.id} onConfirmed={reload} />
+      <AssistantAdmin eventId={event.id} />
       <Announcements eventId={event.id} manager />
       {event.status === 'published' && <EventRoom eventId={event.id} manager />}
       <Registrations event={event} />

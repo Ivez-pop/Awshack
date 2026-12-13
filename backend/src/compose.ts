@@ -24,6 +24,11 @@ import { ProfileStore } from './shared/aws/profiles';
 import { NotificationStore } from './shared/aws/notifications';
 import { Notifier } from './modules/notifications/notifier';
 import { createNotificationHandlers } from './modules/notifications/notifications-flow';
+import { AiStore } from './shared/aws/ai-store';
+import { BedrockAnswerGenerator, BedrockFieldExtractor, BedrockOcr, bedrockClient } from './shared/aws/bedrock';
+import { envCredentials, presignS3Url } from './shared/aws/s3-presign';
+import { createPosterHandlers } from './modules/poster-ai/poster-flow';
+import { createAssistantHandlers, rebuildKnowledge } from './modules/event-assistant/assistant-flow';
 import { OrganizerStore } from './shared/aws/organizer-store';
 import { createS3LogoStorage } from './shared/aws/s3-logos';
 import { createOrganizerHandlers, linkEventsToOrganizer } from './modules/organizers';
@@ -48,6 +53,18 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   const notifications = new NotificationStore(ddb, table);
   const notifier = new Notifier({ store: notifications, events: store, registrations, users, mailer, followers: (id) => organizers.listFollowers(id) });
   const notify = notifier.hook;
+  const ai = new AiStore(ddb, table);
+  const bedrock = config.AWS_REGION && (config.BEDROCK_EXTRACTION_MODEL_ID || config.BEDROCK_ASSISTANT_MODEL_ID) ? bedrockClient(config.AWS_REGION) : null;
+  const posterBytes = async (o: { bucket: string; key: string }) => {
+    const r = await fetch(presignS3Url({ method: 'GET', bucket: o.bucket, key: o.key, region: config.AWS_REGION!, creds: envCredentials(), expiresInSeconds: 60 }));
+    if (!r.ok) throw new Error(`poster download failed (${r.status})`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  const assistantDeps = {
+    ai, events: store, announcements: notifications,
+    generator: bedrock && config.BEDROCK_ASSISTANT_MODEL_ID ? new BedrockAnswerGenerator(bedrock, config.BEDROCK_ASSISTANT_MODEL_ID) : undefined,
+    notify: (ids: string[], n: { title: string; body: string; eventId: string }) => notifier.send(ids, { category: 'chat_mention', ...n }),
+  };
   const flow = createGateFlowHandlers({ store, signer, mailer, ticketTtlDays: config.TICKET_TTL_DAYS });
   const organizerHandlers = createOrganizerHandlers({
     store: organizers, eventStatus: async (id) => (await store.getEvent(id))?.status ?? null,
@@ -55,7 +72,7 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
   });
   return {
     auth: createCognitoAuth({ userPoolId: pool, clientId: client, store, suspensions: admin }),
-    ownership: createOwnershipResolver(store, organizers),
+    ownership: createOwnershipResolver(store, organizers, { poster_extraction: async (id) => (await ai.getExtraction(id))?.userId ?? null }),
     handlers: {
       ...flow,
       ...createRegistrationHandlers({
@@ -67,6 +84,14 @@ export function compose(config: Config, db?: Db): Pick<AppDeps, 'auth' | 'owners
       ...createAuthHandlers({ users, profiles, admin }),
       ...createAdminHandlers({ admin, store, users, notify }),
       ...createNotificationHandlers({ store: notifications, events: store, registrations, users, notifier, admin }),
+      ...createAssistantHandlers(assistantDeps),
+      ...createPosterHandlers({
+        ai, events: store, timezone: config.CAMPUS_TIMEZONE, bucket: assets,
+        ocr: bedrock && config.BEDROCK_EXTRACTION_MODEL_ID ? new BedrockOcr(bedrock, config.BEDROCK_EXTRACTION_MODEL_ID, posterBytes) : undefined,
+        extractor: bedrock && config.BEDROCK_EXTRACTION_MODEL_ID ? new BedrockFieldExtractor(bedrock, config.BEDROCK_EXTRACTION_MODEL_ID) : undefined,
+        // confirmed poster fields changed the event: rebuild that event's knowledge now
+        onConfirmed: async (eventId) => { const e = await store.getEvent(eventId); if (e) await rebuildKnowledge(assistantDeps, e); },
+      }),
       // Module 9: PostgreSQL rollups where a database is configured, otherwise computed from the DynamoDB table (the Lambda build).
       ...(db
         ? createAnalyticsHandlers(new AnalyticsService(new AnalyticsAccess(db), new PgAnalyticsRepository(db)))

@@ -9,6 +9,8 @@ import { EVENTS_OPERATION_IDS } from '../../src/modules/events/events-flow';
 import { AUTH_OPERATION_IDS } from '../../src/modules/auth/auth-flow';
 import { ORGANIZER_OPERATION_IDS } from '../../src/modules/organizers';
 import { NOTIFICATIONS_OPERATION_IDS } from '../../src/modules/notifications/notifications-flow';
+import { POSTER_OPERATION_IDS } from '../../src/modules/poster-ai/poster-flow';
+import { ASSISTANT_OPERATION_IDS } from '../../src/modules/event-assistant/assistant-flow';
 import { generate } from '../../scripts/generate-openapi';
 
 const dir = join(import.meta.dirname, '../../../docs/api/openapi');
@@ -39,7 +41,7 @@ describe('OpenAPI documents', () => {
   });
   it('marks exactly the platform, gate-flow, registration, admin, events, auth, organizer and analytics endpoints as implemented', () => {
     const implemented = Object.values(all.paths).flatMap((i) => Object.values(i as Record<string, any>)).filter((o) => o['x-implementation-status'] === 'implemented').map((o) => o.operationId);
-    expect(implemented.sort()).toEqual([...GATE_FLOW_OPERATION_IDS, ...REGISTRATION_OPERATION_IDS, ...ADMIN_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS, ...EVENTS_OPERATION_IDS, ...AUTH_OPERATION_IDS, ...ORGANIZER_OPERATION_IDS, ...NOTIFICATIONS_OPERATION_IDS, 'platform.health', 'platform.ready'].sort());
+    expect(implemented.sort()).toEqual([...GATE_FLOW_OPERATION_IDS, ...REGISTRATION_OPERATION_IDS, ...ADMIN_OPERATION_IDS, ...ANALYTICS_OPERATION_IDS, ...EVENTS_OPERATION_IDS, ...AUTH_OPERATION_IDS, ...ORGANIZER_OPERATION_IDS, ...NOTIFICATIONS_OPERATION_IDS, ...POSTER_OPERATION_IDS, ...ASSISTANT_OPERATION_IDS, 'platform.health', 'platform.ready'].sort());
   });
   it('uses a schema reference-free, valid OpenAPI 3.1 skeleton', () => {
     expect(all.openapi).toBe('3.1.0');

@@ -5,7 +5,19 @@ Description: Campus Events Platform - serverless gate flow (Lambda + HTTP API + 
 Parameters:
   PlatformName:
     Type: String
-    Default: Campus Events Platform
+    Default: Eventra
+  BedrockExtractionModelId:
+    Type: String
+    Default: ''
+    Description: Bedrock model or inference profile id for poster OCR and field extraction (vision-capable). Empty disables poster AI.
+  BedrockAssistantModelId:
+    Type: String
+    Default: ''
+    Description: Bedrock model or inference profile id for the event assistant. Empty = answers from approved FAQs only (basic mode).
+  CampusTimezone:
+    Type: String
+    Default: UTC
+    Description: IANA time zone that poster dates and times are written in (e.g. Asia/Kolkata).
   CollegeEmailDomains:
     Type: String
     Description: Comma-separated domains accepted as college email addresses.
@@ -229,6 +241,9 @@ Resources:
           TICKET_SIGNING_KMS_KEY_ID: !GetAtt TicketSigningKey.KeyId
           SES_FROM_ADDRESS: !Ref SesFromAddress
           POSTER_BUCKET: !Ref PosterBucket
+          BEDROCK_EXTRACTION_MODEL_ID: !Ref BedrockExtractionModelId
+          BEDROCK_ASSISTANT_MODEL_ID: !Ref BedrockAssistantModelId
+          CAMPUS_TIMEZONE: !Ref CampusTimezone
       Events:
         Any:
           Type: HttpApi
@@ -253,6 +268,12 @@ Resources:
               Action: ['ses:SendEmail', 'ses:SendRawEmail']
               Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
               Condition: { StringEquals: { 'ses:FromAddress': !Ref SesFromAddress } }
+            - Sid: InvokeConfiguredModels
+              Effect: Allow
+              Action: ['bedrock:InvokeModel']
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/*'
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*'
             - Sid: UploadsPrefixOnly
               Effect: Allow
               Action: ['s3:GetObject', 's3:PutObject']

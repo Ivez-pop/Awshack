@@ -21,6 +21,7 @@
     "verify": "tsx scripts/verify-repo.ts && npm run check:cycles && npm run typecheck && npm test"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1189.0",
     "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
     "@aws-sdk/client-dynamodb": "^3.1189.0",
     "@aws-sdk/client-kms": "^3.1189.0",
