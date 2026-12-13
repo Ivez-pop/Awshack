@@ -10,3 +10,4 @@ logs/
 *.pem
 *.key
 *.tmp
+dist-triggers/

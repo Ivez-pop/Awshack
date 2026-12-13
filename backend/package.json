@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "nodemon",
     "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --external:fastify --external:@fastify/* --external:pg --external:zod --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=dist/server.js",
+    "build:triggers": "esbuild src/triggers/pre-signup.ts src/triggers/post-confirmation.ts --bundle --platform=node --format=esm --target=node22 --out-extension:.js=.mjs --outdir=dist-triggers",
     "build:lambda": "esbuild src/lambda.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=dist-lambda/index.mjs",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
@@ -20,6 +21,7 @@
     "verify": "tsx scripts/verify-repo.ts && npm run check:cycles && npm run typecheck && npm test"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
     "@aws-sdk/client-dynamodb": "^3.1189.0",
     "@aws-sdk/client-kms": "^3.1189.0",
     "@aws-sdk/client-sesv2": "^3.1189.0",

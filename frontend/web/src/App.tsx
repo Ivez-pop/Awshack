@@ -5,7 +5,7 @@ import { AuthLayout } from './layouts/AuthLayout';
 import { AppLayout } from './layouts/AppLayout';
 import { appRoutes } from './routes';
 
-const Forbidden = () => <div role="alert"><h1>Not allowed</h1><p>Your account does not have the organiser role.</p></div>;
+const Forbidden = () => <div role="alert"><h1>Not allowed</h1><p>Your account does not have a role that can open this page.</p></div>;
 const NotFound = () => <div><h1>Page not found</h1></div>;
 
 export function AppRoutes() {
@@ -15,11 +15,11 @@ export function AppRoutes() {
   );
   return (
     <Routes>
-      <Route element={<AuthLayout />}>{appRoutes.filter((r) => r.path === '/login').map(render)}</Route>
+      <Route element={<AuthLayout />}>{appRoutes.filter((r) => r.access === 'public').map(render)}</Route>
       <Route element={<AppLayout />}>
-        {appRoutes.filter((r) => r.path !== '/login').map(render)}
+        {appRoutes.filter((r) => r.access !== 'public').map(render)}
         <Route path="/forbidden" element={<Forbidden />} />
-        <Route path="/" element={<Navigate to="/organizer/events/new" replace />} />
+        <Route path="/" element={<Navigate to="/profile" replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

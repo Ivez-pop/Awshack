@@ -8,6 +8,7 @@
 ```bash
 npm ci
 npm run build:lambda            # -> backend/dist-lambda/index.mjs (single bundle)
+npm run build:triggers          # -> backend/dist-triggers/ (Cognito pre sign-up and post confirmation)
 sam validate --lint -t infrastructure/sam/template.yaml
 sam deploy \
   --template-file infrastructure/sam/template.yaml \
@@ -24,9 +25,9 @@ sam deploy \
 ## After deploying
 
 1. **SES:** open the verification email sent to `SesFromAddress`. In the SES sandbox you can only mail verified addresses; request production access before real use.
-2. **Users:** self sign-up is off. Create users and add them to groups (roles come from the `cognito:groups` claim):
-   `aws cognito-idp admin-create-user --user-pool-id <UserPoolId> --username organizer@example.edu` then `aws cognito-idp admin-add-user-to-group --user-pool-id <UserPoolId> --username organizer@example.edu --group-name organizer`.
-3. **Clients:** the API expects a Cognito **access token** (`Authorization: Bearer …`). Obtain it with the user pool client (SRP flow) — the repository does not include a login UI yet.
+2. **Users:** self sign-up is on, limited server side to `CollegeEmailDomains` (exact domain match) and always yields `student` only. Grant more roles (a user may hold several) with the admin script, using your own AWS credentials:
+   `cd backend && COGNITO_USER_POOL_ID=<UserPoolId> AWS_REGION=<region> npx tsx scripts/manage-roles.ts grant organizer@example.edu organizer faculty` (also `revoke`, `list`). Admin-created users (`admin-create-user`) skip the domain check and sign in with a temporary password, then choose a new one.
+3. **Clients:** the API expects a Cognito **access token** (`Authorization: Bearer …`). The web app signs in, signs up, verifies email and resets passwords directly against Cognito (SRP).
 4. **Web and scanner:** set `VITE_API_BASE_URL` to the `ApiUrl` output and host the built static sites over HTTPS (the camera needs HTTPS).
 
 ## Things to confirm before deploying

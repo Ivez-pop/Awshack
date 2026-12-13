@@ -74,14 +74,52 @@ Resources:
       UserPoolName: !Sub '${AWS::StackName}-users'
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
-      # Self sign-up is disabled: accounts are created by an administrator. Restricting self sign-up to college domains
-      # needs a pre-sign-up Lambda trigger, which is not part of this template.
-      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      # Self sign-up is open, but only for CollegeEmailDomains (PreSignUpFunction rejects everything else) and only as
+      # student (PostConfirmationFunction). Other roles are granted with backend/scripts/manage-roles.ts.
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: false }
+      LambdaConfig:
+        PreSignUp: !GetAtt PreSignUpFunction.Arn
+        PostConfirmation: !GetAtt PostConfirmationFunction.Arn
       Policies:
         PasswordPolicy: { MinimumLength: 12, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: false }
       AccountRecoverySetting:
         RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }]
       DeletionProtection: ACTIVE
+  PreSignUpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../backend/dist-triggers/ # built by `npm run build:triggers`
+      Handler: pre-signup.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 128
+      Timeout: 5
+      Environment:
+        Variables:
+          COLLEGE_EMAIL_DOMAINS: !Ref CollegeEmailDomains
+  PostConfirmationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../backend/dist-triggers/
+      Handler: post-confirmation.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 128
+      Timeout: 10
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: AddSelfRegisteredUsersToStudentGroup
+              Effect: Allow
+              Action: ['cognito-idp:AdminAddUserToGroup']
+              # Wildcard pool id: naming the pool here would make the pool and the function depend on each other.
+              Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+  PreSignUpPermission:
+    Type: AWS::Lambda::Permission
+    Properties: { Action: 'lambda:InvokeFunction', FunctionName: !Ref PreSignUpFunction, Principal: cognito-idp.amazonaws.com, SourceArn: !GetAtt UserPool.Arn }
+  PostConfirmationPermission:
+    Type: AWS::Lambda::Permission
+    Properties: { Action: 'lambda:InvokeFunction', FunctionName: !Ref PostConfirmationFunction, Principal: cognito-idp.amazonaws.com, SourceArn: !GetAtt UserPool.Arn }
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
