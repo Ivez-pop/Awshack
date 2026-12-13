@@ -16,4 +16,4 @@ export class AppError extends Error {
 }
 
 export const notImplemented = (operationId: string) =>
-  new AppError('NOT_IMPLEMENTED', `Endpoint ${operationId} is specified but not implemented yet.`);
+  new AppError('NOT_IMPLEMENTED', `Endpoint ${operationId} is not available on this server: it is not implemented, or the AWS services it needs are not configured.`);
